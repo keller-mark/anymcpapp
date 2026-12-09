@@ -1,7 +1,6 @@
 # anymcpapp developer docs
 
-Usage docs are in the [main README](../README.md). [`DESIGN.md`](DESIGN.md) covers the strategy,
-findings, and protocol notes.
+Usage docs are in the [main README](../README.md). 
 
 ## Repository layout
 
