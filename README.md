@@ -1,6 +1,6 @@
 # anymcpapp
-Goal: any ES module that follows the [Anywidget Front-end Module (AFM)](https://github.com/manzt/anywidget/blob/main/paper/paper.md#a-standard-for-widget-front-end-modules)
-specification (`export default { initialize, render }`) should be usable as an MCP App with minimal extra work.
+Goal: ES modules that follow the [Anywidget Front-end Module (AFM)](https://github.com/manzt/anywidget/blob/main/paper/paper.md#a-standard-for-widget-front-end-modules)
+specification (`export default { initialize, render }`) should be usable as MCP Apps with minimal extra work.
 
 ## Citation
 
