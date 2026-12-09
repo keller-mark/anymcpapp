@@ -1,0 +1,14 @@
+{% extends "_common/README.md.jinja" %}
+{% block title %}Deno Deploy{% endblock %}
+{% block free %}Free plan: 1M requests/month, no card required.{% endblock %}
+{% block deploy -%}
+Prerequisites: [Deno](https://docs.deno.com/runtime/getting_started/installation/) 2.
+
+1. Push this directory to a GitHub repository, including the generated `src/widgets.generated.js`
+   (Deno Deploy does not run `npm run widgets`).
+2. At https://console.deno.com, create an app from the repository with entrypoint `main.js`.
+   It deploys on every push.
+
+Run it locally with `deno install && deno task dev` (http://localhost:8000/mcp).
+{%- endblock %}
+{% block url %}https://{{ name }}.<your-org>.deno.net/mcp{% endblock %}

@@ -15,27 +15,134 @@ If you work at Anthropic and you are reading this: please update the MCP App pro
 
 ## Usage
 
-### Frontend-only (default): `npx anymcpapp`
+Pick your **starting point** (what you have) and your **scenario** (how your MCP client will
+connect), then run the command in the matching cell:
 
-Most AFM widgets keep their logic in the ES module. Serve them with the stateless npm server.
-Nobody has to host a backend: each user runs it locally over stdio, or anyone can deploy it
-serverless. Widget state lives in the view, and the user's changes are reported to the model.
+| you have… | stdio · `npx` (local) | stdio · Python (local) | HTTP · serverless | HTTP · Python server (your infra) |
+|---|---|---|---|---|
+| [an ESM string](#an-esm-string) | save it as `widget.js`, then<br>`npx -y anymcpapp ./widget.js` | `uvx anymcpapp --stdio ./widget.js` | `uv run serverless/scaffold.py <target> ./widget.js` | `uvx anymcpapp ./widget.js` |
+| [a URL to hosted ESM](#a-url-to-hosted-esm) | `npx -y anymcpapp https://…/widget.js` | `uvx anymcpapp --stdio https://…/widget.js` | `uv run serverless/scaffold.py <target> https://…/widget.js` | `uvx anymcpapp https://…/widget.js` |
+| [a Python script with a widget class](#a-python-script-with-a-widget-class) | `uvx anymcpapp export my_widgets.py:Counter --out widgets`<br>`npx -y anymcpapp ./widgets` | `uvx anymcpapp --stdio my_widgets.py:Counter` | `uvx anymcpapp export my_widgets.py:Counter --out widgets`<br>`uv run serverless/scaffold.py <target> ./widgets` | `uvx anymcpapp my_widgets.py:Counter` |
+| [an anymcpapp manifest](#an-anymcpapp-manifest) | `npx -y anymcpapp counter.widget.json` | `uvx anymcpapp --stdio counter.widget.json` | `uv run serverless/scaffold.py <target> counter.widget.json` | `uvx anymcpapp counter.widget.json` |
+
+- **stdio** works in clients that start local MCP servers: Claude Desktop, Claude Code, VS Code,
+  Cursor. Each user runs the server on their own machine, so nobody hosts anything.
+- **HTTP** gives you a URL to add as a remote ("custom") connector. Clients that only take URLs
+  (Claude.ai web and mobile, ChatGPT) need it.
+- **`npx` and serverless are frontend-only:** a stateless server that only echoes tool arguments
+  as the widget's initial state, with all logic in the ES module.
+- **The Python server hosts real anywidget instances:** validators, observers and
+  `@anywidget.experimental.command` run, and the model can change state server-side
+  (`anymcpapp_set_state`). See [Frontend-only vs Python](#frontend-only-vs-python).
+
+> **Not published yet:** neither `anymcpapp` package is on npm or PyPI. From a checkout, use
+> `node js/dist/cli.js` in place of `npx anymcpapp`, and `uv run --project python anymcpapp` in
+> place of `uvx anymcpapp` (see [Development](#development)).
+
+### Starting points
+
+#### An ESM string
+
+Any module following the [AFM spec](https://anywidget.dev/en/afm/) (`export default { render }`
+or `{ initialize, render }`). The CLIs take files, not strings (in stdio mode, stdin is the MCP
+channel), so save it first:
 
 ```sh
-npx anymcpapp ./my-widget.js                    # a local AFM file
-npx anymcpapp npm:some-pkg@1.2.3/dist/widget.js # an AFM module on npm (loaded via cdn.jsdelivr.net)
-npx anymcpapp counter.widget.json               # a manifest (below)
-npx anymcpapp --http --port 3001 counter.widget.json   # Streamable HTTP at /mcp instead of stdio
+cat > widget.js <<'JS'
+export default {
+  render({ model, el }) {
+    const btn = document.createElement("button");
+    const update = () => (btn.textContent = `${model.get("label") ?? "clicks"}: ${model.get("count") ?? 0}`);
+    btn.onclick = () => { model.set("count", (model.get("count") ?? 0) + 1); model.save_changes(); };
+    model.on("change:count", update);
+    update();
+    el.appendChild(btn);
+  },
+};
+JS
 ```
 
-Claude Desktop (`claude_desktop_config.json`):
+A bare ESM file becomes a tool named after the file (`widget`). The frontend-only server accepts any
+object as its initial state. The Python server only knows state keys that are declared, so it starts
+with none. To name the tool, describe it, and declare its state keys (types, defaults, descriptions)
+for the model, wrap the file in a [manifest](#an-anymcpapp-manifest).
 
-```json
-{ "mcpServers": { "my-widgets": { "command": "npx", "args": ["-y", "anymcpapp", "/abs/path/counter.widget.json"] } } }
+In code, pass the string directly:
+- JS: `createAnyMcpApp([{ name: "widget", esm: { text: ESM } }], { runtimeJs })` (see
+  [serverless](#http--serverless)).
+- Python: `class Widget(anywidget.AnyWidget): _esm = ESM` (see
+  [Python script](#a-python-script-with-a-widget-class)).
+
+#### A URL to hosted ESM
+
+Any CDN, GitHub Pages, S3/R2, or your own site:
+
+```sh
+https://you.github.io/my-widget/widget.js
+https://cdn.jsdelivr.net/npm/some-pkg@1.2.3/dist/widget.js
+npm:some-pkg@1.2.3/dist/widget.js          # shorthand for the jsDelivr URL
 ```
 
-A manifest names the tool, points at the ESM/CSS (path relative to the manifest, URL, or
-`npm:` specifier), and gives a JSON Schema for the tool arguments (they become the initial state):
+The widget's view imports the module straight from that URL. The host must send CORS headers
+(CDNs and GitHub Pages do; on S3/R2, allow `GET` from `*`). Its origin is added to the widget's
+CSP automatically. As with a string, wrap the URL in a manifest (`"esm": "https://…"`) to declare
+state keys.
+
+To publish your own widgets as static files (plus a `widgets.json` index and a landing page with
+copy-paste client config):
+
+```sh
+npx anymcpapp static --out docs counter.widget.json chart.widget.json
+git add docs && git commit -m "Publish widgets" && git push   # GitHub: Settings → Pages → main, /docs
+```
+
+Users then point any command in the table at `https://you.github.io/repo/widgets.json`. Updates
+you push reach them without any action on their part. Nothing runs on your side.
+
+#### A Python script with a widget class
+
+An unmodified [anywidget](https://anywidget.dev) class, referenced as `path/to/script.py:ClassName`
+(or `package.module:ClassName` for an installed package):
+
+```python
+# my_widgets.py
+import anywidget, traitlets
+
+class Counter(anywidget.AnyWidget):
+    """A button that counts clicks."""
+    _esm = """
+    export default {
+      render({ model, el }) {
+        const btn = document.createElement("button");
+        btn.textContent = `count is ${model.get("count")}`;
+        btn.onclick = () => { model.set("count", model.get("count") + 1); model.save_changes(); };
+        model.on("change:count", () => { btn.textContent = `count is ${model.get("count")}`; });
+        el.appendChild(btn);
+      },
+    };
+    """
+    count = traitlets.Int(0, help="Starting count").tag(sync=True)
+
+    @traitlets.validate("count")
+    def _cap(self, proposal):
+        return min(proposal["value"], 100)
+```
+
+- The public sync traits become the tool's parameters and the state the model can read and set.
+  The class docstring becomes the tool description.
+- Add the script's dependencies with `uvx --with numpy --with pandas anymcpapp …`, or
+  `--with-editable .` for a local package.
+- **Python server:** use the class as-is; everything runs.
+- **Frontend-only (`npx`, serverless):** `export` it first. That writes the ESM, CSS, and a
+  manifest whose schema is generated from the traits. `export` warns about anything that can't
+  run without Python (`@validate`, `@observe`, `@command`, binary traits). In this example the
+  cap at 100 would be lost.
+
+#### An anymcpapp manifest
+
+A JSON file that names the tool, points at the ESM/CSS (a path relative to the manifest, a URL,
+or an `npm:` specifier), and declares the state as a JSON Schema. The tool arguments become the
+initial state, and the model is told each key's type, default and description:
 
 ```json
 {
@@ -45,141 +152,84 @@ A manifest names the tool, points at the ESM/CSS (path relative to the manifest,
   "css": "./counter.css",
   "inputSchema": {
     "type": "object",
-    "properties": { "count": { "type": "integer", "default": 0, "description": "Starting count" } },
+    "properties": {
+      "count": { "type": "integer", "default": 0, "description": "Starting count" },
+      "label": { "type": "string", "default": "clicks", "description": "Button label" }
+    },
     "additionalProperties": false
   },
-  "initialState": { "_internal": "not a tool argument" },
-  "csp": { "connectDomains": ["https://data.example.org"] }
+  "initialState": { "_internal": "state that is not a tool argument" },
+  "csp": { "connectDomains": ["https://data.example.org"] },
+  "modelContext": true
 }
 ```
 
-**Existing anywidget classes** can be exported to that format (ESM + CSS + manifest with a schema
-generated from the traits):
+Every command accepts:
+- a manifest path or URL;
+- a directory (every `*.widget.json` inside);
+- an index (`{"widgets": ["./a.widget.json", "./b.widget.json"]}`), which `static` writes.
 
-```sh
-uvx --with my-widget-package anymcpapp export my_widget_package:MyWidget --out widgets/
-npx anymcpapp widgets/my_widget.widget.json
-```
+`csp` adds domains the widget fetches from or embeds. `modelContext: false` stops mirroring the
+user's changes into the model's context.
 
-`export` warns when the class has Python-side behaviour (`@validate`, `@observe`, `@command`,
-binary traits), because that doesn't run frontend-only.
+### Scenarios
 
-Frontend-only limits: `model.send()` is a no-op, `experimental.invoke()` rejects, and Python code
-doesn't run. For those, use the Python server.
+#### stdio · `npx` (local)
 
-### What the model knows about widget state
+The user's MCP client starts `npx anymcpapp` itself:
 
-Every widget tool describes its state to the model: each key from the schema (type, default,
-description), and how to read and change it after the widget is displayed.
-
-| | frontend-only (`npx anymcpapp`, serverless, static) | Python server (`uvx anymcpapp`) |
-|---|---|---|
-| set initially | widget tool arguments | widget tool arguments |
-| user's changes | pushed into the model's context | pushed into the model's context |
-| read / change the live widget | `<widget>_get_state` / `<widget>_set_state`, provided by the view (needs a host that supports app-provided tools) | `anymcpapp_get_state` / `anymcpapp_set_state` (Python validators and observers run; the view syncs within seconds), plus the view's tools |
-| fallback | call the widget tool again with the full state (shows a new copy) | — |
-
-`<widget>_set_state` takes only the keys to change, checks them against the schema (unknown
-keys, types, enums), applies them like one Jupyter update message, and returns the resulting state.
-App-provided tools come from the MCP Apps draft spec. Hosts don't advertise support, so the
-model is told to use them "if your client lists them".
-
-### Publish widgets as static files (no server at all)
-
-Put your widgets on GitHub Pages (or S3, R2, any static host). Each user's MCP client then runs the
-generic `npx anymcpapp` against the published index, so you host and maintain nothing dynamic:
-
-```sh
-npx anymcpapp static --out docs counter.widget.json chart.widget.json
-git add docs && git commit -m "Publish widgets" && git push
-# GitHub: Settings → Pages → Deploy from a branch → main, /docs
-```
-
-This writes the widget files, a `widgets.json` index, and an `index.html` page that shows
-copy-paste client config with the real URL. Users add one line:
-
-```json
-{ "mcpServers": { "my-widgets": { "command": "npx", "args": ["-y", "anymcpapp", "https://you.github.io/repo/widgets.json"] } } }
-```
-
-(Claude Code: `claude mcp add my-widgets -- npx -y anymcpapp https://you.github.io/repo/widgets.json`.)
-
-How it works:
-- The local server reads the index when it starts.
-- The view imports each widget's ESM/CSS straight from your site, so pushing an update
-  reaches users without any action on their part.
-- The site's origin is added to each widget's CSP automatically, along with any absolute
-  `import` URLs in the ESM.
-- The host must send CORS headers. GitHub Pages does; on S3/R2, allow GET from `*`.
-- This works in clients that run local MCP servers (Claude Desktop, Claude Code, VS Code,
-  Cursor). For Claude.ai web/mobile, which need a remote URL, use a serverless deployment
-  (below).
-
-### With Python (opt-in): `uvx anymcpapp`
-
-For widgets that need Python (validators, observers, `@anywidget.experimental.command`,
-computing data in response to the user), whoever needs it runs the Python server: users locally,
-or the widget's author. It hosts unmodified anywidget classes:
-
-```python
-# my_widgets.py
-import anywidget, traitlets
-
-class Counter(anywidget.AnyWidget):
-    """A button that counts clicks."""
-    _esm = """
-    function render({ model, el }) {
-      const btn = document.createElement("button");
-      btn.textContent = `count is ${model.get("count")}`;
-      btn.onclick = () => { model.set("count", model.get("count") + 1); model.save_changes(); };
-      model.on("change:count", () => { btn.textContent = `count is ${model.get("count")}`; });
-      el.appendChild(btn);
-    }
-    export default { render };
-    """
-    count = traitlets.Int(0, help="Starting count").tag(sync=True)
-
-    @traitlets.validate("count")
-    def _cap(self, proposal):
-        return min(proposal["value"], 100)
+```jsonc
+// Claude Desktop (claude_desktop_config.json), Cursor (.cursor/mcp.json)
+{ "mcpServers": { "my-widgets": { "command": "npx", "args": ["-y", "anymcpapp", "/abs/path/counter.widget.json"] } } }
 ```
 
 ```sh
-uvx --with-editable . anymcpapp my_widgets:Counter --stdio   # Claude Desktop
-uvx --with-editable . anymcpapp my_widgets:Counter           # http://127.0.0.1:3001/mcp
-uvx --with-editable . anymcpapp my_widgets:Counter --public-url https://<tunnel-or-deployment>
+claude mcp add my-widgets -- npx -y anymcpapp /abs/path/counter.widget.json     # Claude Code
 ```
 
-or from Python:
+- VS Code (`.vscode/mcp.json`): `{"servers": {"my-widgets": {"type": "stdio", "command": "npx",
+  "args": ["-y", "anymcpapp", "/abs/path/counter.widget.json"]}}}`.
+- Use absolute paths, because clients start servers in an arbitrary directory. Or use URLs
+  (`https://you.github.io/repo/widgets.json`), which work for every user unchanged.
+- Needs Node.js 20 or newer.
 
-```python
-from anymcpapp import AnyMcpApp
-app = AnyMcpApp("my widgets", public_url="https://...")
-app.add_widget(Counter, model_context=True, csp={"connectDomains": ["https://data.example.org"]})
-app.run()
+#### stdio · Python (local)
+
+The same, with `uvx` (from [uv](https://docs.astral.sh/uv/)) and `--stdio`:
+
+```jsonc
+{ "mcpServers": { "my-widgets": {
+    "command": "uvx",
+    "args": ["--with", "numpy", "anymcpapp", "--stdio", "/abs/path/my_widgets.py:Counter"] } } }
 ```
-
-Each widget becomes a tool (`counter`) whose optional parameters are its public sync traits. Calling
-the tool creates a real widget instance in Python and renders the AFM module in the chat. Then:
-
-- `model.get/set/on/off/save_changes/send` behave as in Jupyter. `save_changes()` runs your
-  Python validators and observers, and any traits they change are sent back to the view.
-- `experimental.invoke()` reaches `@anywidget.experimental.command` methods.
-- The user's changes are mirrored into the model's context, and `anymcpapp_get_state` lets the
-  model read an instance's state.
-- Binary traits (`traitlets.Bytes`) and buffers work in both directions.
-
-### Serverless: deploy your widgets to a free tier
-
-To get a public HTTPS endpoint, which Claude.ai web/mobile and ChatGPT require, without running a server, scaffold a
-project for a serverless platform. It includes that platform's own config / IaC, so deploying is
-one login and one command:
 
 ```sh
-npx anymcpapp scaffold cloudflare counter.widget.json   # or: aws, vercel, netlify, deno, gcp
-cd anymcpapp-cloudflare && npm install
-npx wrangler login && npm run deploy                     # → https://anymcpapp-counter.<you>.workers.dev/mcp
+claude mcp add my-widgets -- uvx anymcpapp --stdio /abs/path/my_widgets.py:Counter   # Claude Code
 ```
+
+The Python server runs on the user's machine and keeps each displayed widget's state in memory
+for the session.
+
+#### HTTP · serverless
+
+A public HTTPS endpoint on a free tier, with nothing for you to maintain. `serverless/scaffold.py`
+writes a project with the platform's own config / IaC, so deploying takes one login and one
+command. It is a small [uv](https://docs.astral.sh/uv/) script (run it from a clone of this
+repository) that renders the Jinja templates in [`serverless/templates/`](serverless/templates):
+
+```sh
+uv run serverless/scaffold.py cloudflare counter.widget.json   # or: aws, vercel, netlify, deno, gcp
+cd anymcpapp-cloudflare && npm install && npm run widgets
+npx wrangler login && npm run deploy                            # → https://anymcpapp-counter.<you>.workers.dev/mcp
+```
+
+Options: `--out DIR` (default `anymcpapp-<target>`), `--name NAME` (default
+`anymcpapp-<first widget>`), `--anymcpapp SPEC` (npm version of the dependency), `--force`.
+To change what gets generated, or to add a platform, edit or add a directory of `*.jinja` files
+under `serverless/templates/`. Each file renders to the same path minus `.jinja`, and
+`_common/` holds the files every target shares.
+
+Then add the printed URL as a custom connector (Claude: Settings → Connectors → Add custom connector).
 
 | target | platform | config / IaC | deploy | free tier |
 |---|---|---|---|---|
@@ -190,12 +240,17 @@ npx wrangler login && npm run deploy                     # → https://anymcpapp
 | `deno` | Deno Deploy | `deno.json` | connect the repo at console.deno.com | 1M requests/month |
 | `gcp` | Google Cloud Run functions | `gcloud functions deploy` script | `npm run deploy` (gcloud) | 2M invocations/month (billing account) |
 
-Each project contains `widgets/` (manifests + sources), `src/widgets.generated.js` (the same widgets with
-sources inlined, so the function needs no filesystem), the platform entry point, and a README
-with deploy and connect steps. After editing `widgets/`, run `npm run widgets` to regenerate the
-bundle, and `npm run local` to try it at http://127.0.0.1:3001/mcp. The server is stateless and
-only echoes tool arguments as widget state, so the endpoint is safe to leave public. Anyone with
-the URL can use your quota, though, so set a budget alert on AWS/GCP.
+Each project contains:
+- `widgets/` (manifests + sources);
+- `src/widgets.generated.js` (the same widgets with sources inlined by `npm run widgets`, so the
+  function needs no filesystem);
+- the platform entry point;
+- a README with deploy and connect steps.
+
+After editing `widgets/`, run `npm run widgets` to regenerate the bundle, and `npm run local` to
+try it at http://127.0.0.1:3001/mcp. The endpoint is stateless and only echoes tool arguments,
+so it's safe to leave public. Anyone with the URL can use your quota, though, so set a budget
+alert on AWS and GCP.
 
 To write your own entry point, the library is platform-neutral (web `Request`/`Response`):
 
@@ -205,16 +260,81 @@ import runtimeJs from "anymcpapp/runtime-source";
 import { toLambdaHandler, toNodeListener } from "anymcpapp/adapters"; // for Lambda / Node, Express
 
 const app = createAnyMcpApp(
-  [{ name: "counter", esm: { url: "https://cdn.jsdelivr.net/npm/some-pkg@1/dist/counter.js" } }],
+  [
+    { name: "counter", esm: { url: "https://cdn.jsdelivr.net/npm/some-pkg@1/dist/counter.js" } },
+    { name: "inline", esm: { text: "export default { render({ el }) { el.textContent = 'hi'; } };" } },
+  ],
   { runtimeJs },
 );
 export default { fetch: (request: Request) => app.fetch(request) };   // Workers, Deno, Bun
 export const handler = toLambdaHandler(app.fetch);                    // AWS Lambda
 ```
 
-`npx anymcpapp bundle widgets/ --out widgets.generated.js` writes the `WidgetDefinition[]` module
-used above. The handler serves MCP at any path ending in `/mcp`, so it works under prefixes
-such as `/api/mcp`.
+- `npx anymcpapp bundle widgets/ --out widgets.generated.js` writes the `WidgetDefinition[]`
+  module that scaffolded projects use (`npm run widgets`).
+- The handler serves MCP at any path ending in `/mcp`, so it also works under a prefix such as
+  `/api/mcp`.
+- For a stateless Node server on your own machine or VM, use `npx anymcpapp --http --port 3001 <WIDGET>`.
+
+#### HTTP · Python server (your infrastructure)
+
+The same server as above, over Streamable HTTP at `/mcp`. Where and how it runs is up to you
+(a VM, a container platform, behind your reverse proxy, a tunnel):
+
+```sh
+uvx anymcpapp my_widgets.py:Counter --host 0.0.0.0 --port 3001 --public-url https://widgets.example.org
+```
+
+or from Python:
+
+```python
+from anymcpapp import AnyMcpApp
+app = AnyMcpApp("my widgets", host="0.0.0.0", port=3001, public_url="https://widgets.example.org")
+app.add_widget(Counter, model_context=True, csp={"connectDomains": ["https://data.example.org"]})
+app.run()            # or mount app.streamable_http_app() (Starlette) in your own ASGI server
+```
+
+Things to decide:
+- **`--public-url`**: the URL clients reach. It allows that host through DNS-rebinding
+  protection, and it serves widget ESM/CSS from `<public-url>/anymcpapp/assets/` instead of
+  inlining them into every tool result. `HOST`, `PORT` and `PUBLIC_URL` environment variables
+  work too.
+- **TLS and auth**: terminate TLS at your proxy or platform. The server has no authentication
+  of its own; anyone who can reach `/mcp` can create widget instances and run their Python.
+- **State**:
+  - Widget instances live in process memory (LRU, `max_instances`, default 512).
+  - Run one process, or route a session's requests to the same one.
+  - After a restart or on another replica, a view restores its instance from its own state the
+    next time it talks to the server.
+  - The model's `anymcpapp_get_state` / `anymcpapp_set_state` need the original process.
+- **Load**: a displayed widget polls `/mcp` while it's visible, every 2 s backing off to 30 s,
+  to pick up state the model changed. Turn this off with `AnyMcpApp(sync_interval_ms=0)`.
+
+### Frontend-only vs Python
+
+| | frontend-only (`npx`, serverless) | Python server |
+|---|---|---|
+| widget logic | the ES module | the ES module + the Python class |
+| `model.get/set/on/save_changes` | ✓ (state lives in the view) | ✓ (`save_changes` runs validators/observers; changes flow back) |
+| `model.send()` / `experimental.invoke()` | no-op / rejects | ✓ (`@anywidget.experimental.command`) |
+| binary traits / buffers | — | ✓ |
+| server you run | none (local `npx`) or stateless (serverless) | stateful (local `uvx` or yours) |
+
+**What the model knows about state.** Every widget tool's description lists each state key
+(type, default, description) and how to read and change it after the widget is displayed:
+
+| | frontend-only | Python server |
+|---|---|---|
+| set initially | widget tool arguments | widget tool arguments |
+| user's changes | pushed into the model's context | pushed into the model's context |
+| read / change the live widget | `<widget>_get_state` / `<widget>_set_state`, provided by the view (needs a host that supports app-provided tools) | `anymcpapp_get_state` / `anymcpapp_set_state` (validators and observers run; the view syncs within seconds), plus the view's tools |
+| fallback | call the widget tool again with the full state (shows a new copy) | — |
+
+- `<widget>_set_state` takes only the keys to change and checks them against the schema
+  (unknown keys, types, enums). It applies them like one Jupyter update message and returns the
+  resulting state.
+- App-provided tools come from the MCP Apps draft spec. Hosts don't advertise support, so the
+  model is told to use them "if your client lists them".
 
 ## Repository layout
 
@@ -223,6 +343,7 @@ such as `/api/mcp`.
 | `js/` | npm package `anymcpapp`: the view runtime (AnyModel over the MCP Apps bridge, AFM lifecycle, CSP-aware ESM loader), the stateless frontend-only MCP server, and the `npx anymcpapp` CLI. `pnpm run build` also copies the runtime into the Python package. |
 | `python/` | PyPI package `anymcpapp`: the opt-in Python server (FastMCP) that hosts anywidget classes, and `anymcpapp export`. |
 | `examples/` | example widgets (`demo_widgets.py`) and their frontend-only export (`exported/`). |
+| `serverless/` | `scaffold.py` (uv script) and the Jinja `templates/` it renders into deployable serverless projects. |
 | `e2e/` | end-to-end tests: `run.py` (npx, static-site and Python servers + runtime in Chromium/Firefox/WebKit under Claude's and the spec's CSP) and `serverless/run.sh` (every scaffold target in its platform's local runtime). |
 | `probe/` | the CSP probe MCP App used to measure host sandboxes (see `DESIGN.md` §6-7). |
 | `DESIGN.md` | strategy, findings, and protocol notes. |
@@ -233,6 +354,7 @@ such as `/api/mcp`.
 nvm use                                   # Node 24 (the CLI needs Node >= 20)
 (cd js && pnpm install && pnpm run build && pnpm run test && pnpm run typecheck)
 (cd python && uv run pytest)
+uv run -p 3.12 --with jinja2 --with pytest pytest serverless   # scaffold templates
 NODE=$(nvm which 24) uv run -p 3.12 e2e/run.py   # needs the JS build
 PATH="$(dirname "$(nvm which 24)"):$PATH" e2e/serverless/run.sh   # scaffold + run every serverless target locally
 node js/scripts/check-endpoint.mjs https://<deployment>/mcp       # smoke-test a real deployment

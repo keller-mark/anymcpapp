@@ -1,0 +1,36 @@
+{#- Base README. Each target's README.md.jinja extends this and fills in the blocks. -#}
+# {{ name }}
+
+An [anymcpapp](https://www.npmjs.com/package/anymcpapp) MCP server on **{% block title %}{% endblock %}**. Each widget is an MCP
+tool whose result renders the widget as an interactive MCP App (Claude, ChatGPT, VS Code, ...).
+The server is stateless: widget state lives in the view, so there is nothing to maintain.
+
+Widgets:
+{% for w in widgets -%}
+- `{{ w.name }}`{% if w.summary %}: {{ w.summary }}{% endif %}
+{% endfor %}
+## Deploy
+
+First `npm install`, then `npm run widgets` to generate `src/widgets.generated.js` (the widgets in
+`widgets/` with their sources inlined, so the function needs no filesystem).
+
+{% block deploy %}{% endblock %}
+
+Free tier: {% block free %}{% endblock %}
+
+## Connect
+
+MCP endpoint: {% block url %}{% endblock %}
+
+- **Claude** (web, desktop, mobile): Settings → Connectors → Add custom connector → paste the URL.
+- **Claude Code**: `claude mcp add --transport http {{ name }} <url>`
+- **VS Code / Cursor / others**: add an HTTP (Streamable HTTP) MCP server with the URL.
+
+The endpoint is public and unauthenticated. It only echoes tool arguments back as widget state,
+so it exposes no data, but anyone with the URL can use your free-tier quota.
+
+## Change the widgets
+
+Edit or add files in `widgets/` (`<name>.widget.json` manifests; see the anymcpapp README), then
+`npm run widgets` to regenerate `src/widgets.generated.js` and deploy again. Try them locally with
+`npm run local` (http://127.0.0.1:3001/mcp).

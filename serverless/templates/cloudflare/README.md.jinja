@@ -1,0 +1,10 @@
+{% extends "_common/README.md.jinja" %}
+{% block title %}Cloudflare Workers{% endblock %}
+{% block free %}Workers Free plan: 100,000 requests/day, no card required. Requests over the limit fail; nothing is billed.{% endblock %}
+{% block deploy -%}
+1. `npx wrangler login` (opens a browser; creates a free account if you need one).
+2. `npm run deploy`.
+
+To deploy on every push instead, connect the repository under *Workers & Pages → Create → Import a repository* in the Cloudflare dashboard (build command `npm run widgets`, deploy command `npx wrangler deploy`).
+{%- endblock %}
+{% block url %}https://{{ name }}.<your-subdomain>.workers.dev/mcp{% endblock %}

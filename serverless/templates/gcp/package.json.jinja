@@ -1,0 +1,20 @@
+{
+  "name": {{ name | json }},
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "widgets": "anymcpapp bundle widgets --out src/widgets.generated.js",
+    "local": "anymcpapp --http widgets",
+    "dev": "npm run widgets && functions-framework --target=mcp --port=8080",
+    "deploy": "npm run widgets && gcloud functions deploy $npm_package_name --gen2 --runtime=nodejs22 --region=us-central1 --source=. --entry-point=mcp --trigger-http --allow-unauthenticated",
+    "destroy": "gcloud functions delete $npm_package_name --gen2 --region=us-central1"
+  },
+  "dependencies": {
+    "anymcpapp": {{ anymcpapp | json }},
+    "@google-cloud/functions-framework": "^5.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

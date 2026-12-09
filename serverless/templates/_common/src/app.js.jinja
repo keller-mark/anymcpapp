@@ -1,0 +1,6 @@
+// The MCP server: one tool + UI resource per widget, stateless and frontend-only.
+import { createAnyMcpApp } from "anymcpapp";
+import runtimeJs from "anymcpapp/runtime-source";
+import { widgets } from "./widgets.generated.js";
+
+export const app = createAnyMcpApp(widgets, { runtimeJs, name: {{ name | json }} });

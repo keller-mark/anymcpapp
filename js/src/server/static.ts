@@ -9,7 +9,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative, resolve as resolvePath } from "node:path";
-import { resolveWidgets, slug, writeWidgetFiles, type ResolvedWidget } from "./scaffold.ts";
+import { resolveWidgets, slug, writeWidgetFiles, type ResolvedWidget } from "./bundle.ts";
 import { DEFAULT_CDNS, importOrigins } from "./widget.ts";
 
 export const INDEX_FILE = "widgets.json";

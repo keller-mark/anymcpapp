@@ -6,11 +6,10 @@
 import { parseArgs } from "node:util";
 import { createAnyMcpApp, VERSION } from "./server.ts";
 import { loadWidgets, readRuntimeJs, serveHttp, serveStdio } from "./node.ts";
-import { bundleWidgets, scaffold, TARGETS, type Target } from "./scaffold.ts";
+import { bundleWidgets } from "./bundle.ts";
 import { exportStatic } from "./static.ts";
 
 const USAGE = `Usage: anymcpapp [options] <widget...>
-       anymcpapp scaffold <target> [--out <dir>] [--name <name>] <widget...>
        anymcpapp static [--out <dir>] [--base-url <url>] <widget...>
        anymcpapp bundle [--out <file>] <widget...>
 
@@ -27,8 +26,6 @@ Widgets:
   https://host/widgets.json      a published manifest or index (see \`static\`)
 
 Commands:
-  scaffold <target>      generate a deployable serverless project for the widgets. Targets:
-                         ${TARGETS.join(", ")}
   static                 write the widgets as static files (+ widgets.json index, index.html)
                          for GitHub Pages / S3; users run: npx -y anymcpapp <url>/widgets.json
   bundle                 write the widgets (sources inlined) as a JS module for createAnyMcpApp
@@ -39,19 +36,16 @@ Options:
   --port <port>          HTTP port (default 3001)
   --public-url <url>     URL browsers use to reach this server (serves widget assets by URL)
   --name <name>          server name (default "anymcpapp")
-  --out <path>           scaffold: output directory (default anymcpapp-<target>);
-                         static: output directory (default site);
+  --out <path>           static: output directory (default site);
                          bundle: output file (default widgets.generated.js)
-  --anymcpapp <spec>     scaffold: version spec of the anymcpapp dependency
   --base-url <url>       static: where the files will be served (for the printed config)
-  --force                scaffold/static: write into a non-empty directory
+  --force                static: write into a non-empty directory
   -h, --help             show this help
   -v, --version          show the version
 
 Examples:
   npx anymcpapp counter.widget.json                      # stdio (Claude Desktop, VS Code, ...)
   npx anymcpapp --http --port 3001 counter.widget.json   # http://127.0.0.1:3001/mcp
-  npx anymcpapp scaffold cloudflare counter.widget.json  # ./anymcpapp-cloudflare
   npx anymcpapp static --out docs counter.widget.json    # GitHub Pages from /docs
   npx anymcpapp https://you.github.io/repo/widgets.json  # serve published widgets (stdio)
 `;
@@ -70,7 +64,6 @@ async function main() {
       "public-url": { type: "string", default: process.env.PUBLIC_URL },
       name: { type: "string" },
       out: { type: "string" },
-      anymcpapp: { type: "string" },
       force: { type: "boolean", default: false },
       "base-url": { type: "string" },
       help: { type: "boolean", short: "h", default: false },
@@ -85,19 +78,9 @@ async function main() {
 
   const [command, ...rest] = positionals;
   if (command === "scaffold") {
-    const [target, ...specs] = rest;
-    if (!TARGETS.includes(target as Target)) throw new Error(`scaffold: choose a target from ${TARGETS.join(", ")}`);
-    if (!specs.length) throw new Error("scaffold: give at least one widget");
-    const result = await scaffold({
-      target: target as Target,
-      specs,
-      out: values.out,
-      name: values.name,
-      anymcpappSpec: values.anymcpapp,
-      force: values.force,
-    });
-    console.log(`Wrote ${result.dir} (widgets: ${result.widgets.join(", ")})\n\nNext:\n${result.nextSteps}`);
-    return;
+    throw new Error(
+      "scaffold moved to a script in the anymcpapp repository: uv run serverless/scaffold.py <target> <widget...> (see README)",
+    );
   }
   if (command === "static") {
     if (!rest.length) throw new Error("static: give at least one widget");

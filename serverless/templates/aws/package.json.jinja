@@ -1,0 +1,19 @@
+{
+  "name": {{ name | json }},
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "widgets": "anymcpapp bundle widgets --out src/widgets.generated.js",
+    "local": "anymcpapp --http widgets",
+    "build": "npm run widgets && sam build",
+    "deploy": "npm run build && sam deploy",
+    "destroy": "sam delete"
+  },
+  "dependencies": {
+    "anymcpapp": {{ anymcpapp | json }},
+    "esbuild": "^0.28.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

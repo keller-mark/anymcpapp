@@ -434,11 +434,14 @@ cache hints on POST responses, not GET-able URLs (checked in SDK v2.5). The near
 is an API Gateway mock integration with VTL mapping templates, but it's AWS-only and hard to
 maintain. So we generate small serverless projects instead.
 
-- **`anymcpapp scaffold <target> <widget...>`** (`js/src/server/scaffold.ts`) writes a
-  project: `widgets/` (normalized manifests + sources), `src/widgets.generated.js` (sources inlined
-  by `anymcpapp bundle`, so no filesystem access or text-import loaders are needed), `src/app.js`
-  (`createAnyMcpApp`), the platform entry point and config, a README, and npm scripts `widgets`,
-  `local` and `deploy`.
+- **`uv run serverless/scaffold.py <target> <widget...>`** renders the Jinja templates in
+  `serverless/templates/_common/` and `serverless/templates/<target>/` (one `*.jinja` file per
+  generated file, so the IaC reads as itself) and copies the widgets into `widgets/` (normalized
+  manifests + sources). The project gets `src/app.js` (`createAnyMcpApp`), the platform entry point
+  and config, a README, and npm scripts `widgets`, `local` and `deploy`; `npm run widgets`
+  (`anymcpapp bundle`) writes `src/widgets.generated.js` (sources inlined, so no filesystem access
+  or text-import loaders are needed). This was first a `scaffold` command in the npm CLI with the
+  templates as TS strings; it moved to Jinja + uv (issue #1) so the templates are plain files.
   - `cloudflare`: `wrangler.jsonc`, `export default {fetch}`. It runs on workerd without
     `nodejs_compat` (the SDK ships workerd shims and a Workers-safe validator), and the upload is
     288 KiB gzipped (limit 3 MB).
@@ -560,3 +563,29 @@ state with `anymcpapp_get_state`. It could not change a displayed widget.
     - Python: `anymcpapp_set_state` → the view syncs and shows Python's observer result. The app
       tool's set returns the validator-capped value.
 
+
+## 13. One CLI vocabulary for both servers (2026-12-09)
+
+README Usage is now a matrix of starting point (ESM string, hosted ESM URL, Python script with a
+class, manifest) × scenario (stdio via npx, stdio via Python, HTTP serverless, HTTP Python server).
+To make every cell a single command:
+
+- The Python CLI accepts `path/to/script.py:Class` (loaded by file path, with the script's
+  directory on `sys.path`) as well as `module:Class`.
+- The Python CLI also accepts every `npx` spec: manifests and indexes (path or URL),
+  directories, AFM files, ESM URLs, and `npm:` specifiers.
+  - `_synth.py` builds an `AnyWidget` subclass from them. `inputSchema` properties become typed
+    sync traits (integer→Int, number→Float, string→Unicode, boolean→Bool, array→List,
+    object→Dict, enum→Enum, otherwise Any) with defaults and help, and `initialState` keys
+    become Any traits.
+  - Remote manifests keep `esm`/`css` as URLs.
+  - This gives non-Python widgets server-side state, so `anymcpapp_set_state` works on any host.
+  - A bare ESM has no declared keys, so the README points to manifests for declaring state.
+- ESM strings: the CLIs take files, because stdin is the stdio transport. The README says to save
+  the string as `widget.js`. The library APIs take strings directly (`{esm: {text}}`, `_esm = "…"`).
+- **Verified**:
+  - Python CLI over HTTP for all four inputs, plus stdio for both CLIs with all four inputs
+    (Python classes via `export` for npx).
+  - `scaffold` from a `.js` file and from a URL.
+  - The hosted ESM was served from a separate local CORS origin.
+  - 22 Python tests (5 new in `test_synth.py`).

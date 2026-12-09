@@ -4,7 +4,7 @@
 #
 #   PATH="$(dirname "$(nvm which 24)"):$PATH" e2e/serverless/run.sh [target...]
 #
-# Needs Node >= 22.12 (wrangler) and uv (SAM CLI via uvx). Nothing is deployed and no accounts
+# Needs Node >= 22.12 (wrangler) and uv (scaffold.py, and SAM CLI via uvx). Nothing is deployed and no accounts
 # are needed. Vercel is checked with `vercel build` + its built handlers (vercel dev needs a
 # login); AWS with `sam build` + the built bundle behind an emulated Function URL (sam local
 # needs Docker).
@@ -38,8 +38,8 @@ for t in "${TARGETS[@]}"; do
   echo "== $t"
   dir="$WORK/$t"
   rm -rf "$dir"
-  node "$ROOT/js/dist/cli.js" scaffold "$t" "${WIDGETS[@]}" --out "$dir" --anymcpapp "file:$WORK/anymcpapp.tgz" >/dev/null
-  (cd "$dir" && npm install --no-audit --no-fund --loglevel=error >"$WORK/$t.install.log" 2>&1)
+  uv run -q "$ROOT/serverless/scaffold.py" "$t" "${WIDGETS[@]}" --out "$dir" --anymcpapp "file:$WORK/anymcpapp.tgz" >/dev/null
+  (cd "$dir" && npm install --no-audit --no-fund --loglevel=error && npm run widgets) >"$WORK/$t.install.log" 2>&1
   ok=1
   case "$t" in
     cloudflare)
