@@ -1,0 +1,556 @@
+{
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
+  "origin": "http://127.0.0.1:3102",
+  "observedPolicies": [
+    "default-src 'none'; script-src 'self' 'unsafe-inline' https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101; style-src 'self' 'unsafe-inline' https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101; connect-src 'self' https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101; img-src 'self' data: https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101; font-src 'self' https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101; media-src 'self' data: https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101; frame-src http://localhost:3101; object-src 'none'; base-uri 'self'"
+  ],
+  "results": [
+    {
+      "group": "env",
+      "id": "origin",
+      "status": "pass",
+      "detail": "origin=http://127.0.0.1:3102 protocol=http: secure=true",
+      "violations": [
+        "script-src eval"
+      ]
+    },
+    {
+      "group": "env",
+      "id": "crossOriginIsolated / SharedArrayBuffer",
+      "status": "fail",
+      "detail": "crossOriginIsolated=false, SharedArrayBuffer=undefined",
+      "violations": []
+    },
+    {
+      "group": "env",
+      "id": "localStorage",
+      "status": "pass",
+      "detail": "ok",
+      "violations": []
+    },
+    {
+      "group": "env",
+      "id": "indexedDB",
+      "status": "pass",
+      "detail": "ok",
+      "violations": []
+    },
+    {
+      "group": "env",
+      "id": "WebGL2",
+      "status": "pass",
+      "detail": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+      "violations": []
+    },
+    {
+      "group": "env",
+      "id": "OffscreenCanvas",
+      "status": "pass",
+      "detail": "ok",
+      "violations": []
+    },
+    {
+      "group": "eval",
+      "id": "eval()",
+      "status": "fail",
+      "detail": "Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'self' 'unsafe-inline' https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101\".\n",
+      "violations": [
+        "script-src eval"
+      ]
+    },
+    {
+      "group": "eval",
+      "id": "new Function()",
+      "status": "fail",
+      "detail": "Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'self' 'unsafe-inline' https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101\".\n",
+      "violations": [
+        "script-src eval"
+      ]
+    },
+    {
+      "group": "inline",
+      "id": "inject classic inline <script>",
+      "status": "pass",
+      "detail": "ran",
+      "violations": []
+    },
+    {
+      "group": "inline",
+      "id": "inject inline <script type=module>",
+      "status": "pass",
+      "detail": "ran",
+      "violations": []
+    },
+    {
+      "group": "inline",
+      "id": "inject inline <style>",
+      "status": "pass",
+      "detail": "applied",
+      "violations": []
+    },
+    {
+      "group": "inline",
+      "id": "constructable stylesheet (adoptedStyleSheets)",
+      "status": "pass",
+      "detail": "ok",
+      "violations": []
+    },
+    {
+      "group": "A: ESM string",
+      "id": "import(blob: URL)  [anywidget's current loader]",
+      "status": "fail",
+      "detail": "Failed to fetch dynamically imported module: blob:http://127.0.0.1:3102/9590cb3b-4122-4912-932e-eda1ef641f84",
+      "violations": [
+        "script-src-elem blob"
+      ]
+    },
+    {
+      "group": "A: ESM string",
+      "id": "import(data: URL)",
+      "status": "fail",
+      "detail": "Failed to fetch dynamically imported module: data:text/javascript,export%20const%20v%3D1",
+      "violations": [
+        "script-src-elem data"
+      ]
+    },
+    {
+      "group": "A: ESM string",
+      "id": "AFM counter via inline-module + export-default rewrite",
+      "status": "pass",
+      "detail": "rendered; \"count is 1\" -> click -> \"count is 2\"; save_changes called",
+      "violations": []
+    },
+    {
+      "group": "A: ESM string",
+      "id": "AFM via inline module that imports from a declared CDN (esm.sh)",
+      "status": "pass",
+      "detail": "rendered; \"count is 1\" -> click -> \"count is 2\"; save_changes called",
+      "violations": []
+    },
+    {
+      "group": "A: ESM string",
+      "id": "inline <script type=importmap> + bare specifier",
+      "status": "pass",
+      "detail": "bare specifier resolved via importmap (added after other modules loaded)",
+      "violations": []
+    },
+    {
+      "group": "B: ESM URL",
+      "id": "import() from declared CDN esm.sh",
+      "status": "pass",
+      "detail": "ok",
+      "violations": []
+    },
+    {
+      "group": "B: ESM URL",
+      "id": "import() from declared CDN cdn.jsdelivr.net",
+      "status": "pass",
+      "detail": "ok",
+      "violations": []
+    },
+    {
+      "group": "B: ESM URL",
+      "id": "import() from declared CDN unpkg.com",
+      "status": "pass",
+      "detail": "ok",
+      "violations": []
+    },
+    {
+      "group": "B: ESM URL",
+      "id": "import() from UNDECLARED CDN ga.jspm.io (expect fail)",
+      "status": "pass",
+      "detail": "Failed to fetch dynamically imported module: https://ga.jspm.io/npm:tiny-invariant@1.3.3/dist/esm/tiny-invariant.js",
+      "violations": [
+        "script-src-elem https://ga.jspm.io/npm:tiny-invariant@1.3.3/dist/esm/tiny-invariant.js"
+      ]
+    },
+    {
+      "group": "B: ESM URL",
+      "id": "import() from MCP server origin (incl. relative import)",
+      "status": "pass",
+      "detail": "ok, relative import resolved",
+      "violations": []
+    },
+    {
+      "group": "B: ESM URL",
+      "id": "AFM counter imported by URL from MCP server origin",
+      "status": "pass",
+      "detail": "rendered; \"count is 1\" -> click -> \"count is 2\"; save_changes called",
+      "violations": []
+    },
+    {
+      "group": "network",
+      "id": "fetch() MCP server origin (connectDomains)",
+      "status": "pass",
+      "detail": "HTTP 200",
+      "violations": []
+    },
+    {
+      "group": "network",
+      "id": "fetch() UNDECLARED origin (expect fail)",
+      "status": "pass",
+      "detail": "Failed to fetch",
+      "violations": [
+        "connect-src https://api.github.com/zen"
+      ]
+    },
+    {
+      "group": "wasm",
+      "id": "new WebAssembly.Module(bytes) (sync compile, inline bytes)",
+      "status": "fail",
+      "detail": "WebAssembly.Module(): Compiling or instantiating WebAssembly module violates the following Content Security policy directive because 'unsafe-eval' is not an allowed source of script in the following Content Security Policy directive: \"script-src 'self' 'unsafe-inline' https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101\".",
+      "violations": [
+        "script-src wasm-eval"
+      ]
+    },
+    {
+      "group": "wasm",
+      "id": "WebAssembly.instantiate(bytes) (async, inline bytes)",
+      "status": "fail",
+      "detail": "WebAssembly.instantiate(): Compiling or instantiating WebAssembly module violates the following Content Security policy directive because 'unsafe-eval' is not an allowed source of script in the following Content Security Policy directive: \"script-src 'self' 'unsafe-inline' https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101\".",
+      "violations": [
+        "script-src wasm-eval"
+      ]
+    },
+    {
+      "group": "wasm",
+      "id": "WebAssembly.instantiateStreaming(fetch(server/add.wasm))",
+      "status": "fail",
+      "detail": "WebAssembly.instantiateStreaming(): Compiling or instantiating WebAssembly module violates the following Content Security policy directive because 'unsafe-eval' is not an allowed source of script in the following Content Security Policy directive: \"script-src 'self' 'unsafe-inline' https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101\".",
+      "violations": [
+        "script-src wasm-eval"
+      ]
+    },
+    {
+      "group": "workers",
+      "id": "new Worker(blob: URL)",
+      "status": "fail",
+      "detail": "worker error: load failed",
+      "violations": [
+        "worker-src blob"
+      ]
+    },
+    {
+      "group": "workers",
+      "id": "new Worker(blob: URL, {type:module})",
+      "status": "fail",
+      "detail": "worker error: load failed",
+      "violations": [
+        "worker-src blob"
+      ]
+    },
+    {
+      "group": "workers",
+      "id": "new Worker(data: URL)",
+      "status": "fail",
+      "detail": "worker error: load failed",
+      "violations": [
+        "worker-src data"
+      ]
+    },
+    {
+      "group": "workers",
+      "id": "new Worker(MCP server URL) (cross-origin)",
+      "status": "fail",
+      "detail": "Failed to construct 'Worker': Script at 'http://localhost:3101/static/worker.js' cannot be accessed from origin 'http://127.0.0.1:3102'.",
+      "violations": []
+    },
+    {
+      "group": "workers",
+      "id": "new Worker(blob: importScripts(MCP server URL))",
+      "status": "fail",
+      "detail": "worker error: load failed",
+      "violations": [
+        "worker-src blob"
+      ]
+    },
+    {
+      "group": "frame",
+      "id": "nested <iframe> on MCP server origin (frameDomains)",
+      "status": "pass",
+      "detail": "inner frame reported from http://localhost:3101",
+      "violations": []
+    }
+  ],
+  "nestedFrame": {
+    "origin": "http://localhost:3101",
+    "policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data: https://esm.sh https://cdn.jsdelivr.net https://unpkg.com; worker-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src *; frame-ancestors *",
+    "results": [
+      {
+        "group": "env",
+        "id": "origin",
+        "status": "pass",
+        "detail": "origin=http://localhost:3101 protocol=http: secure=true",
+        "violations": []
+      },
+      {
+        "group": "env",
+        "id": "crossOriginIsolated / SharedArrayBuffer",
+        "status": "fail",
+        "detail": "crossOriginIsolated=false, SharedArrayBuffer=undefined",
+        "violations": []
+      },
+      {
+        "group": "env",
+        "id": "localStorage",
+        "status": "pass",
+        "detail": "ok",
+        "violations": []
+      },
+      {
+        "group": "env",
+        "id": "indexedDB",
+        "status": "pass",
+        "detail": "ok",
+        "violations": []
+      },
+      {
+        "group": "env",
+        "id": "WebGL2",
+        "status": "pass",
+        "detail": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+        "violations": []
+      },
+      {
+        "group": "env",
+        "id": "OffscreenCanvas",
+        "status": "pass",
+        "detail": "ok",
+        "violations": []
+      },
+      {
+        "group": "eval",
+        "id": "eval()",
+        "status": "pass",
+        "detail": "ok",
+        "violations": []
+      },
+      {
+        "group": "eval",
+        "id": "new Function()",
+        "status": "pass",
+        "detail": "ok",
+        "violations": []
+      },
+      {
+        "group": "A: ESM string",
+        "id": "import(blob: URL)  [anywidget's current loader]",
+        "status": "pass",
+        "detail": "ok",
+        "violations": []
+      },
+      {
+        "group": "A: ESM string",
+        "id": "import(data: URL)",
+        "status": "pass",
+        "detail": "ok",
+        "violations": []
+      },
+      {
+        "group": "A: ESM string",
+        "id": "AFM counter via inline-module + export-default rewrite",
+        "status": "pass",
+        "detail": "rendered; \"count is 1\" -> click -> \"count is 2\"; save_changes called",
+        "violations": []
+      },
+      {
+        "group": "A: ESM string",
+        "id": "AFM via inline module that imports from a declared CDN (esm.sh)",
+        "status": "pass",
+        "detail": "rendered; \"count is 1\" -> click -> \"count is 2\"; save_changes called",
+        "violations": []
+      },
+      {
+        "group": "A: ESM string",
+        "id": "inline <script type=importmap> + bare specifier",
+        "status": "pass",
+        "detail": "bare specifier resolved via importmap (added after other modules loaded)",
+        "violations": []
+      },
+      {
+        "group": "B: ESM URL",
+        "id": "import() from declared CDN esm.sh",
+        "status": "pass",
+        "detail": "ok",
+        "violations": []
+      },
+      {
+        "group": "B: ESM URL",
+        "id": "import() from declared CDN cdn.jsdelivr.net",
+        "status": "pass",
+        "detail": "ok",
+        "violations": []
+      },
+      {
+        "group": "B: ESM URL",
+        "id": "import() from declared CDN unpkg.com",
+        "status": "pass",
+        "detail": "ok",
+        "violations": []
+      },
+      {
+        "group": "B: ESM URL",
+        "id": "import() from UNDECLARED CDN ga.jspm.io (expect fail)",
+        "status": "pass",
+        "detail": "Failed to fetch dynamically imported module: https://ga.jspm.io/npm:tiny-invariant@1.3.3/dist/esm/tiny-invariant.js",
+        "violations": [
+          "script-src-elem https://ga.jspm.io/npm:tiny-invariant@1.3.3/dist/esm/tiny-invariant.js"
+        ]
+      },
+      {
+        "group": "B: ESM URL",
+        "id": "import() from MCP server origin (incl. relative import)",
+        "status": "pass",
+        "detail": "ok, relative import resolved",
+        "violations": []
+      },
+      {
+        "group": "B: ESM URL",
+        "id": "AFM counter imported by URL from MCP server origin",
+        "status": "pass",
+        "detail": "rendered; \"count is 1\" -> click -> \"count is 2\"; save_changes called",
+        "violations": []
+      },
+      {
+        "group": "wasm",
+        "id": "new WebAssembly.Module(bytes) (sync compile, inline bytes)",
+        "status": "pass",
+        "detail": "add(2,3)=5",
+        "violations": []
+      },
+      {
+        "group": "wasm",
+        "id": "WebAssembly.instantiate(bytes) (async, inline bytes)",
+        "status": "pass",
+        "detail": "add(2,3)=5",
+        "violations": []
+      },
+      {
+        "group": "wasm",
+        "id": "WebAssembly.instantiateStreaming(fetch(server/add.wasm))",
+        "status": "pass",
+        "detail": "add(2,3)=5",
+        "violations": []
+      },
+      {
+        "group": "workers",
+        "id": "new Worker(blob: URL)",
+        "status": "pass",
+        "detail": "worker replied 21*2=42",
+        "violations": []
+      },
+      {
+        "group": "workers",
+        "id": "new Worker(blob: URL, {type:module})",
+        "status": "pass",
+        "detail": "worker replied 21*2=42",
+        "violations": []
+      },
+      {
+        "group": "workers",
+        "id": "new Worker(data: URL)",
+        "status": "pass",
+        "detail": "worker replied 21*2=42",
+        "violations": []
+      },
+      {
+        "group": "workers",
+        "id": "new Worker(MCP server URL) (cross-origin)",
+        "status": "pass",
+        "detail": "worker replied 21*2=42",
+        "violations": []
+      },
+      {
+        "group": "workers",
+        "id": "new Worker(blob: importScripts(MCP server URL))",
+        "status": "pass",
+        "detail": "worker replied 21*2=42",
+        "violations": []
+      }
+    ]
+  },
+  "hostInfo": {
+    "name": "anymcpapp-harness",
+    "version": "0.1.0"
+  },
+  "hostCapabilities": {
+    "serverTools": {},
+    "sandbox": {
+      "csp": {
+        "connectDomains": [
+          "https://esm.sh",
+          "https://cdn.jsdelivr.net",
+          "https://unpkg.com",
+          "http://localhost:3101"
+        ],
+        "resourceDomains": [
+          "https://esm.sh",
+          "https://cdn.jsdelivr.net",
+          "https://unpkg.com",
+          "http://localhost:3101"
+        ],
+        "frameDomains": [
+          "http://localhost:3101"
+        ]
+      }
+    },
+    "updateModelContext": {
+      "text": {}
+    }
+  },
+  "hostContext": {
+    "theme": "light",
+    "displayMode": "inline"
+  },
+  "reported": "server",
+  "harness": {
+    "browser": "chromium",
+    "browserVersion": "159.0.8154.6",
+    "profile": "spec",
+    "csp": "default-src 'none'; script-src 'self' 'unsafe-inline' https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101; style-src 'self' 'unsafe-inline' https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101; connect-src 'self' https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101; img-src 'self' data: https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101; font-src 'self' https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101; media-src 'self' data: https://esm.sh https://cdn.jsdelivr.net https://unpkg.com http://localhost:3101; frame-src http://localhost:3101; object-src 'none'; base-uri 'self'",
+    "hostLog": [
+      "ui/initialize",
+      "ui/notifications/initialized",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "ui/notifications/size-changed",
+      "tools/call",
+      "ui/notifications/size-changed",
+      "ui/update-model-context",
+      "ui/notifications/size-changed"
+    ],
+    "toolCalls": [
+      "report_probe_results"
+    ],
+    "modelContextChars": 7158
+  }
+}
