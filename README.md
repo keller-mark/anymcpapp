@@ -2,6 +2,9 @@
 
 Reuse current or future Anywidgets as MCP Apps.
 
+
+👷 New and experimental 🚧
+
 **Goal**: ES modules that follow the [Anywidget](https://github.com/manzt/anywidget) Front-end Module (AFM)
 [specification](https://github.com/manzt/anywidget/blob/main/paper/paper.md#a-standard-for-widget-front-end-modules) (`export default { initialize, render }`) should be usable as [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) with minimal extra work.
 
@@ -14,7 +17,6 @@ Reuse current or future Anywidgets as MCP Apps.
 
 
 
-👷 New and experimental 🚧
 
 ## Development
 
