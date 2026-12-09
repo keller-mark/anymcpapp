@@ -110,9 +110,23 @@ HOST_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"></head><body sty
   const toolResult = __TOOL_RESULT__;
   window.__host = { log: [], modelContext: [], toolCalls: [] };
   const post = (m) => iframe.contentWindow.postMessage({ jsonrpc: '2.0', ...m }, '*');
+  // Host -> view requests (app-provided tools: tools/list, tools/call), as a model's tool call would arrive.
+  let nextId = 1000000;
+  const waiting = new Map();
+  window.__host.callApp = (method, params) => new Promise((resolve, reject) => {
+    const id = nextId++;
+    waiting.set(id, { resolve, reject });
+    post({ id, method, params });
+  });
   window.addEventListener('message', async (e) => {
     if (e.source !== iframe.contentWindow) return;
     const msg = e.data;
+    if (msg && msg.jsonrpc === '2.0' && !msg.method && waiting.has(msg.id)) {
+      const w = waiting.get(msg.id);
+      waiting.delete(msg.id);
+      msg.error ? w.reject(new Error(msg.error.message)) : w.resolve(msg.result);
+      return;
+    }
     if (!msg || msg.jsonrpc !== '2.0' || !msg.method) return;
     window.__host.log.push(msg.method);
     if (msg.method === 'ui/notifications/initialized') {
@@ -210,6 +224,25 @@ async def run_scenario(page: Page, host: Host, session: ClientSession, key: str,
     return state, res
 
 
+async def check_app_tools(page: Page, widget: str, patch: dict, expected: dict):
+    """List the view's app-provided tools, then set and get state through them."""
+    log = await page.evaluate("() => window.__host.log")
+    assert "notifications/tools/list_changed" in log, log
+    listed = await page.evaluate("() => window.__host.callApp('tools/list', {})")
+    tools = {t["name"]: t for t in listed["tools"]}
+    assert set(tools) == {f"{widget}_get_state", f"{widget}_set_state"}, tools
+    desc = tools[f"{widget}_set_state"]["description"]
+    for key in patch:
+        assert f"- {key} (" in desc, desc
+    res = await page.evaluate(
+        "([name, args]) => window.__host.callApp('tools/call', {name, arguments: args})", [f"{widget}_set_state", patch]
+    )
+    assert not res.get("isError"), res
+    assert {k: res["structuredContent"]["state"].get(k) for k in expected} == expected, res
+    got = await page.evaluate("(name) => window.__host.callApp('tools/call', {name, arguments: {}})", f"{widget}_get_state")
+    assert {k: got["structuredContent"]["state"].get(k) for k in expected} == expected, got
+
+
 async def python_scenarios(page_factory, host, session, key, profile, delivery):
     """Python server: validators/observers (save_changes round trip) and experimental.invoke."""
     page = await page_factory()
@@ -225,6 +258,16 @@ async def python_scenarios(page_factory, host, session, key, profile, delivery):
     await asyncio.sleep(1.0)  # model-context debounce
     ctx = await page.evaluate("() => window.__host.modelContext")
     assert ctx and ctx[-1]["structuredContent"]["state"]["count"] == 100, ctx
+
+    # The model changes state server-side (anymcpapp_set_state): Python runs, the view syncs.
+    res = await session.call_tool("anymcpapp_set_state", {"instance": state["instance"], "state": {"count": 7}})
+    assert not res.isError, res.content
+    assert json.loads(res.content[0].text)["state"] == {"count": 7, "doubled": 14}
+    await poll(page, "/view", "() => document.body.textContent.includes('count is 7 doubled by Python: 14')")
+
+    # App-provided tools act on the live view; set waits for Python (validator caps at 100).
+    await check_app_tools(page, "counter", {"count": 500}, {"count": 100, "doubled": 200})
+    await poll(page, "/view", "() => document.body.textContent.includes('count is 100 doubled by Python: 200')")
     await page.close()
 
     page = await page_factory()
@@ -250,6 +293,14 @@ async def npx_scenarios(page_factory, host, session, key, profile, delivery):
     await asyncio.sleep(1.0)  # model-context debounce
     ctx = await page.evaluate("() => window.__host.modelContext")
     assert ctx and ctx[-1]["structuredContent"]["state"] == {"count": 5, "label": "taps"}, ctx
+    # App-provided tools: the model reads and changes the live, frontend-only widget.
+    await check_app_tools(page, "clicker", {"count": 42, "label": "set by model"}, {"count": 42, "label": "set by model"})
+    await poll(page, "/view", "() => document.body.textContent.includes('set by model: 42')")
+    await asyncio.sleep(1.0)
+    ctx = await page.evaluate("() => window.__host.modelContext")
+    assert ctx[-1]["structuredContent"]["state"] == {"count": 42, "label": "set by model"}, ctx[-1]
+    bad = await page.evaluate("() => window.__host.callApp('tools/call', {name: 'clicker_set_state', arguments: {count: 'many'}})")
+    assert bad.get("isError") and '"count" must be integer' in bad["content"][0]["text"], bad
     calls = await page.evaluate("() => window.__host.toolCalls")
     assert calls == [], f"frontend-only view called server tools: {calls}"
     await page.close()

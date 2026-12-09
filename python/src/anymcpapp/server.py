@@ -24,7 +24,7 @@ import sys
 import threading
 import uuid
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import resources
 from typing import Any
 from urllib.parse import urlparse
@@ -39,8 +39,9 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from ._comm import CaptureComm, deliver, encode_state, filter_messages, reconcile
-from ._protocol import COMM_TOOL, GET_STATE_TOOL, PROTOCOL_VERSION, RESULT_KEY
-from ._widget import WidgetSpec, asset, content_hash, import_origins, is_href, origin_of
+from ._describe import result_text, tool_description_suffix
+from ._protocol import COMM_TOOL, GET_STATE_TOOL, PROTOCOL_VERSION, RESULT_KEY, SET_STATE_TOOL, SYNC_INTERVAL_MS
+from ._widget import WidgetSpec, asset, content_hash, import_origins, input_schema, is_href, origin_of
 
 RESOURCE_MIME_TYPE = "text/html;profile=mcp-app"
 
@@ -82,6 +83,8 @@ class _Instance:
     spec: WidgetSpec
     widget: anywidget.AnyWidget
     capture: CaptureComm
+    #: Messages for the view caused outside it (the model calling anymcpapp_set_state); sent on its next comm/sync.
+    pending: list = field(default_factory=list)
 
 
 class _InstanceStore:
@@ -148,6 +151,10 @@ class AnyMcpApp:
         Origins declared in every widget's CSP (``resourceDomains`` and ``connectDomains``).
     max_instances:
         Live widget instances kept in memory (least recently used are closed first).
+    sync_interval_ms:
+        How often a displayed view polls for state the model changed with ``anymcpapp_set_state``
+        (backing off to 30 s while idle). 0 disables polling; the view then picks up such changes
+        on its next interaction.
     """
 
     def __init__(
@@ -161,7 +168,10 @@ class AnyMcpApp:
         max_instances: int = 512,
         instructions: str | None = None,
         allowed_origins: list[str] | None = None,
+        sync_interval_ms: int = SYNC_INTERVAL_MS,
     ) -> None:
+        self.sync_interval_ms = sync_interval_ms
+        self._schemas: dict[str, dict[str, Any]] = {}
         self.public_url = public_url.rstrip("/") if public_url else None
         self.cdn_domains = list(cdn_domains)
         self.host, self.port = host, port
@@ -217,11 +227,12 @@ class AnyMcpApp:
         if not (isinstance(cls, type) and issubclass(cls, anywidget.AnyWidget)):
             raise TypeError(f"{cls!r} is not an anywidget.AnyWidget subclass")
         tool_name = name or _snake(cls.__name__)
-        if tool_name in self._specs or tool_name in (COMM_TOOL, GET_STATE_TOOL):
+        if tool_name in self._specs or tool_name in (COMM_TOOL, GET_STATE_TOOL, SET_STATE_TOOL):
             raise ValueError(f"a tool named {tool_name!r} is already registered")
         doc = description or inspect.getdoc(cls) or f"Display the {cls.__name__} widget."
         spec = WidgetSpec(cls=cls, name=tool_name, description=doc, model_context=model_context, csp=dict(csp or {}))
         self._specs[tool_name] = spec
+        self._schemas[tool_name] = input_schema(spec)
         uri = f"ui://anymcpapp/{tool_name}.html"
 
         def render_widget(**kwargs: Any) -> CallToolResult:
@@ -232,11 +243,8 @@ class AnyMcpApp:
         self.mcp.add_tool(
             render_widget,
             name=tool_name,
-            description=(
-                f"{doc}\n\nRenders an interactive widget for the user. All parameters are optional "
-                f"initial values. The user's later changes are reported to you, and `{GET_STATE_TOOL}` "
-                f"reads the latest state."
-            ),
+            description=f"{doc}\n\n"
+            + tool_description_suffix(tool_name, self._schemas[tool_name], backend=True, model_context=model_context),
             meta={"ui": {"resourceUri": uri}, "ui/resourceUri": uri},
             structured_output=False,
         )
@@ -287,14 +295,62 @@ class AnyMcpApp:
         )
 
         def anymcpapp_get_state(instance: str) -> str:
-            """Read the current state of a widget instance shown to the user (the instance id is in the widget tool's result)."""
-            inst = self._instances.get(instance)
-            if inst is None:
-                raise ToolError(f"unknown widget instance {instance!r} (it may have expired)")
+            inst = self._instance_or_error(instance)
             state = _describe(inst.widget.get_state(key=inst.spec.state_keys))
             return json.dumps({"widget": inst.spec.name, "instance": instance, "state": state})
 
-        self.mcp.add_tool(anymcpapp_get_state, name=GET_STATE_TOOL)
+        self.mcp.add_tool(
+            anymcpapp_get_state,
+            name=GET_STATE_TOOL,
+            description=(
+                "Read the current state of a widget displayed to the user, including the user's changes. "
+                "`instance` is the id from the widget tool's result. Each widget tool's description lists its state keys."
+            ),
+        )
+
+        def anymcpapp_set_state(instance: str, state: dict[str, Any]) -> str:
+            return self._set_state(instance, state)
+
+        self.mcp.add_tool(
+            anymcpapp_set_state,
+            name=SET_STATE_TOOL,
+            description=(
+                "Change the state of a widget displayed to the user. `instance` is the id from the widget tool's "
+                "result. `state` holds only the keys to change (each widget tool's description lists its keys and "
+                "types). The widget's Python validators and observers run, the displayed widget updates within a "
+                "few seconds, and the resulting state is returned (validators may adjust values)."
+            ),
+        )
+
+    def _instance_or_error(self, instance_id: str) -> _Instance:
+        inst = self._instances.get(instance_id)
+        if inst is None:
+            raise ToolError(
+                f"unknown widget instance {instance_id!r} (it may have expired; it comes back when the user "
+                "interacts with the widget, or display a new one)"
+            )
+        return inst
+
+    def _set_state(self, instance_id: str, state: dict[str, Any]) -> str:
+        inst = self._instance_or_error(instance_id)
+        settable = self._schemas[inst.spec.name]["properties"]
+        if not state:
+            raise ToolError("pass at least one state key to change")
+        unknown = [k for k in state if k not in settable]
+        if unknown:
+            raise ToolError(f"cannot set {unknown} on {inst.spec.name} (settable keys: {list(settable)})")
+        keys = set(inst.spec.state_keys)
+        try:
+            with inst.widget.hold_sync():
+                for k, v in state.items():
+                    setattr(inst.widget, k, v)
+        except Exception as e:  # traitlets validation errors, errors raised by observers
+            raise ToolError(f"could not set {inst.spec.name} state: {e}") from e
+        finally:
+            # Whatever did change (validators, observers, partial updates) goes to the view.
+            inst.pending.extend(filter_messages(inst.capture.drain(), keys))
+        current = _describe(inst.widget.get_state(key=inst.spec.state_keys))
+        return json.dumps({"widget": inst.spec.name, "instance": instance_id, "state": current})
 
     def _create_instance(self, spec: WidgetSpec, traits: dict[str, Any]) -> CallToolResult:
         try:
@@ -316,12 +372,11 @@ class AnyMcpApp:
             "buffers": buffers,
             "model_context": spec.model_context,
             "backend": True,
+            "state_schema": self._schemas[spec.name],
+            "sync_interval_ms": self.sync_interval_ms,
         }
         summary = _truncate(json.dumps(_describe(widget.get_state(key=spec.state_keys)), default=str))
-        text = (
-            f'Displayed the "{spec.name}" widget to the user (instance "{instance_id}"). '
-            f"Initial state: {summary}"
-        )
+        text = result_text(spec.name, instance_id, summary, backend=True)
         return CallToolResult(content=[TextContent(type="text", text=text)], structuredContent={RESULT_KEY: payload})
 
     def _handle_comm(self, instance_id: str, message: dict[str, Any], restore: dict[str, Any] | None) -> CallToolResult:
@@ -344,15 +399,20 @@ class AnyMcpApp:
             return CallToolResult(content=[], structuredContent={"messages": [], "unknown_instance": True})
 
         data = message.get("data") or {}
-        if data.get("method") not in ("update", "custom"):
+        if data.get("method") not in ("update", "custom", "sync"):
             raise ToolError(f"unsupported comm method {data.get('method')!r}")
+        # Changes made outside the view (anymcpapp_set_state) go first, so the view's own update
+        # (if any) is applied on top of them, as it was on the Python side.
+        pending, inst.pending = inst.pending, []
+        if data["method"] == "sync":
+            return CallToolResult(content=[], structuredContent={"messages": pending})
         try:
             out = deliver(inst.widget, inst.capture, data, message.get("buffers") or [])
         except Exception as e:  # errors raised by user observers / command handlers
             raise ToolError(f"{inst.spec.name} raised {type(e).__name__}: {e}") from e
         if data["method"] == "update":
             out = reconcile(inst.widget, data.get("state") or {}, out)
-        messages = filter_messages(out, set(inst.spec.state_keys))
+        messages = pending + filter_messages(out, set(inst.spec.state_keys))
         return CallToolResult(content=[], structuredContent={"messages": messages})
 
     # ------------------------------------------------------------------ assets

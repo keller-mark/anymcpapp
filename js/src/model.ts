@@ -66,6 +66,21 @@ export class McpModel<T extends State = State> implements AnyModel<T> {
     this.#emit("change", this);
   }
 
+  /**
+   * Set several keys at once, like a Jupyter front end applying one update message: all values
+   * are assigned before any `change:*` event fires, so listeners see a consistent state.
+   * Marks the keys dirty (call `save_changes()` to send them).
+   */
+  setMany(patch: State): void {
+    const changed = Object.keys(patch).filter((k) => !equal(this.#state[k], patch[k]));
+    for (const k of changed) {
+      this.#state[k] = patch[k];
+      this.#dirty.add(k);
+    }
+    for (const k of changed) this.#emit(`change:${k}`, this, patch[k]);
+    if (changed.length) this.#emit("change", this);
+  }
+
   on(eventName: string, callback: Callback): void {
     for (const name of eventName.split(/\s+/).filter(Boolean)) {
       let set = this.#listeners.get(name);
@@ -118,6 +133,25 @@ export class McpModel<T extends State = State> implements AnyModel<T> {
   /** Wait for all in-flight backend round trips. */
   flush(): Promise<void> {
     return this.#queue.then(() => undefined);
+  }
+
+  /**
+   * Fetch changes the backend made on its own (e.g. the model set state server-side).
+   * Resolves to whether any state changed. No-op without a backend.
+   */
+  sync(): Promise<boolean> {
+    const transport = this.#transport;
+    if (!transport) return Promise.resolve(false);
+    let changed = false;
+    this.#queue = this.#queue
+      .then(() => transport.send({ method: "sync" }, []))
+      .then((messages) => {
+        const before = JSON.stringify(this.#state);
+        this.receive(messages);
+        changed = messages.length > 0 && JSON.stringify(this.#state) !== before;
+      })
+      .catch((e) => (this.#options.onError ?? ((err) => console.error("[anymcpapp]", err)))(e));
+    return this.#queue.then(() => changed);
   }
 
   /** Apply messages sent by the backend (state updates and custom messages). */

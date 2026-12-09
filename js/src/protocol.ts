@@ -41,12 +41,25 @@ export interface WidgetPayload extends EncodedBuffers {
    * Omitted is treated as `true` for compatibility with protocol-1 Python servers.
    */
   backend?: boolean;
+  /**
+   * JSON Schema (type "object") of the state the model may read and set: the view uses it for its
+   * app-provided `<widget>_get_state` / `<widget>_set_state` tools. Omitted: any keys.
+   */
+  state_schema?: Record<string, unknown>;
+  /**
+   * Backend only: poll the server for changes made outside the view (the model calling
+   * `anymcpapp_set_state`) at this interval while the view is visible, backing off when idle.
+   * Omitted or 0: no polling.
+   */
+  sync_interval_ms?: number;
 }
 
 export type CommData =
   | { method: "update"; state: Record<string, unknown>; buffer_paths?: (string | number)[][] }
   | { method: "echo_update"; state: Record<string, unknown>; buffer_paths?: (string | number)[][] }
-  | { method: "custom"; content: unknown };
+  | { method: "custom"; content: unknown }
+  /** Ask the backend for state changes made outside the view (no payload). */
+  | { method: "sync" };
 
 export interface CommMessage {
   data: CommData;

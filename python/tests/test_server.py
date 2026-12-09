@@ -6,6 +6,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from starlette.testclient import TestClient
 
 from anymcpapp import COMM_TOOL, GET_STATE_TOOL, RESULT_KEY, AnyMcpApp
+from anymcpapp._protocol import SET_STATE_TOOL
 
 from .widgets import Counter, D3Chart
 
@@ -43,7 +44,14 @@ async def test_tools_and_metadata():
     app = make_app()
     async with create_connected_server_and_client_session(app.mcp._mcp_server) as s:
         tools = {t.name: t for t in (await s.list_tools()).tools}
-        assert set(tools) == {"counter", "d3_chart", COMM_TOOL, GET_STATE_TOOL}
+        assert set(tools) == {"counter", "d3_chart", COMM_TOOL, GET_STATE_TOOL, SET_STATE_TOOL}
+        # The model is told which state keys exist and how to read/change them later.
+        desc = tools["counter"].description
+        assert "- count (integer, default 0): Current count" in desc
+        assert '- mode (one of "up", "down", default "up")' in desc
+        assert "_secret" not in desc and "- data" not in desc
+        assert f"`{SET_STATE_TOOL}`" in desc and f"`{GET_STATE_TOOL}`" in desc
+        assert "`counter_set_state`" in desc
 
         counter = tools["counter"]
         assert counter.meta["ui"]["resourceUri"] == "ui://anymcpapp/counter.html"
@@ -204,3 +212,56 @@ async def test_validator_coercion_without_change_is_sent_back():
         # and no spurious correction when Python keeps the value as sent
         out = await comm(s, instance, {"method": "update", "state": {"count": 50}, "buffer_paths": []})
         assert all("count" not in m["data"]["state"] or m["data"]["state"]["count"] == 50 for m in out["messages"])
+
+
+async def test_payload_carries_state_schema_and_sync_interval():
+    app = make_app(sync_interval_ms=1500)
+    async with create_connected_server_and_client_session(app.mcp._mcp_server) as s:
+        res = await call(s, "counter", {"count": 3})
+        payload = res.structuredContent[RESULT_KEY]
+        assert set(payload["state_schema"]["properties"]) == {"count", "doubled", "mode"}
+        assert payload["state_schema"]["additionalProperties"] is False
+        assert payload["sync_interval_ms"] == 1500
+        text = res.content[0].text
+        assert '"count": 3' in text and f"`{SET_STATE_TOOL}`" in text and payload["instance"] in text
+
+
+async def test_set_state_runs_python_and_reaches_the_view():
+    app = make_app()
+    async with create_connected_server_and_client_session(app.mcp._mcp_server) as s:
+        instance = (await call(s, "counter", {})).structuredContent[RESULT_KEY]["instance"]
+        res = await call(s, SET_STATE_TOOL, {"instance": instance, "state": {"count": 150, "mode": "down"}})
+        assert not res.isError, res.content
+        state = json.loads(res.content[0].text)["state"]
+        assert state["count"] == 100 and state["doubled"] == 200 and state["mode"] == "down"  # validator + observer
+
+        # The view picks the changes up on its next sync...
+        out = await comm(s, instance, {"method": "sync"})
+        merged = {}
+        for m in out["messages"]:
+            merged.update(m["data"]["state"])
+        assert merged == {"count": 100, "doubled": 200, "mode": "down"}
+        assert (await comm(s, instance, {"method": "sync"}))["messages"] == []
+
+        # ...or before its own next update, which is then applied on top.
+        await call(s, SET_STATE_TOOL, {"instance": instance, "state": {"mode": "up"}})
+        out = await comm(s, instance, {"method": "update", "state": {"count": 5}, "buffer_paths": []})
+        states = [m["data"]["state"] for m in out["messages"]]
+        assert states[0] == {"mode": "up"} and {"count": 5} not in states[:1]
+        assert {"doubled": 10} in states
+
+
+async def test_set_state_errors():
+    app = make_app()
+    async with create_connected_server_and_client_session(app.mcp._mcp_server) as s:
+        instance = (await call(s, "counter", {})).structuredContent[RESULT_KEY]["instance"]
+        for args, msg in [
+            ({"instance": "nope", "state": {"count": 1}}, "unknown widget instance"),
+            ({"instance": instance, "state": {}}, "at least one"),
+            ({"instance": instance, "state": {"_secret": "x"}}, "settable keys: ['count', 'doubled', 'mode']"),
+            ({"instance": instance, "state": {"count": -1}}, "count must be >= 0"),
+            ({"instance": instance, "state": {"mode": "sideways"}}, "could not set counter state"),
+        ]:
+            res = await call(s, SET_STATE_TOOL, args)
+            assert res.isError, args
+            assert msg in res.content[0].text, res.content[0].text

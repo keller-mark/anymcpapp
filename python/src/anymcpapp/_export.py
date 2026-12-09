@@ -14,10 +14,9 @@ from typing import Any
 
 import anywidget
 import traitlets
-from pydantic import TypeAdapter
 
 from ._comm import encode_state
-from ._widget import WidgetSpec, _python_type, is_href
+from ._widget import WidgetSpec, input_schema, is_href
 
 
 def python_behaviour(cls: type[anywidget.AnyWidget]) -> list[str]:
@@ -37,29 +36,6 @@ def python_behaviour(cls: type[anywidget.AnyWidget]) -> list[str]:
         if any(name in vars(k) for k in cls.__mro__ if k is not anywidget.AnyWidget and issubclass(k, anywidget.AnyWidget)):
             found.append(f"custom message handler {name}")
     return found
-
-
-def _json_default(value: Any) -> tuple[bool, Any]:
-    try:
-        json.dumps(value)
-        return True, value
-    except TypeError:
-        return False, None
-
-
-def input_schema(spec: WidgetSpec) -> dict[str, Any]:
-    traits = spec.cls.class_traits()
-    props: dict[str, Any] = {}
-    for p in spec.tool_parameters():
-        trait = traits[p.name]
-        schema = TypeAdapter(_python_type(trait)).json_schema()
-        if trait.help:
-            schema["description"] = trait.help
-        ok, default = _json_default(trait.default())
-        if ok:
-            schema["default"] = default
-        props[p.name] = schema
-    return {"type": "object", "properties": props, "additionalProperties": False}
 
 
 def export_widget(cls: type[anywidget.AnyWidget], out_dir: str | Path, *, name: str | None = None) -> tuple[Path, list[str]]:

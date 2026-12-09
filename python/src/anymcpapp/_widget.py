@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import enum
 import hashlib
+import json
 import inspect
 import re
 from dataclasses import dataclass, field
@@ -12,7 +13,7 @@ from urllib.parse import urlparse
 
 import anywidget
 import traitlets
-from pydantic import Field
+from pydantic import Field, TypeAdapter
 
 from ._comm import CaptureComm
 
@@ -111,3 +112,27 @@ def asset(value: str | None) -> tuple[str | None, str | None]:
 
 def content_hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _json_default(value: Any) -> tuple[bool, Any]:
+    try:
+        json.dumps(value)
+        return True, value
+    except TypeError:
+        return False, None
+
+
+def input_schema(spec: WidgetSpec) -> dict[str, Any]:
+    """JSON Schema of the public, JSON-typed sync traits: the tool arguments and the state the model may set."""
+    traits = spec.cls.class_traits()
+    props: dict[str, Any] = {}
+    for p in spec.tool_parameters():
+        trait = traits[p.name]
+        schema = TypeAdapter(_python_type(trait)).json_schema()
+        if trait.help:
+            schema["description"] = trait.help
+        ok, default = _json_default(trait.default())
+        if ok:
+            schema["default"] = default
+        props[p.name] = schema
+    return {"type": "object", "properties": props, "additionalProperties": False}

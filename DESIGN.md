@@ -509,3 +509,54 @@ over stdio, pointed at them. Nobody runs anything server-side.
   - A stdio session from a clean directory via `npx --package <tgz> anymcpapp <url>/widgets.json`.
   - Not tested: a real GitHub Pages site.
 
+## 12. Telling the model about state, and letting it get/set state (2026-12-09)
+
+Goal: the model should know which widget state ("traitlets") exists and how it can read and change
+it while the widget is displayed. Before this change it got the initial state in the tool result
+and the user's changes via `ui/update-model-context`. With the Python server it could also read
+state with `anymcpapp_get_state`. It could not change a displayed widget.
+
+- **Information** (`js/src/describe.ts`, mirrored in `python/src/anymcpapp/_describe.py`, same wording):
+  - Widget tool descriptions list each state key from the schema: type (enum, anyOf and array
+    items rendered), default, and description. They also say how to read and change state after
+    display, which depends on the backend.
+  - The tool result repeats the current state and how to change it.
+  - The payload carries `state_schema`, which the Python server now builds from the traits (moved
+    `input_schema` from `_export.py` to `_widget.py`).
+- **App-provided tools** (MCP Apps *draft* "App-Provided Tools"; ext-apps 2.0.4 implements them):
+  - The view declares the `tools` capability and serves `tools/list` / `tools/call` for
+    `<widget>_get_state` and `<widget>_set_state`. It sends `notifications/tools/list_changed`
+    once a widget is mounted.
+  - `set` validates against `state_schema` (closed schemas reject unknown keys; JSON types; enums),
+    then `McpModel.setMany` + `save_changes()`. With a backend, `set` awaits `flush()`, so the result
+    reflects Python validators and observers.
+  - `setMany` assigns every key before emitting `change:*`, like one Jupyter update message.
+    Setting keys one at a time broke widgets whose `change:count` handler also reads `label` (found
+    by e2e).
+  - Neither the stable spec nor ext-apps lets a host advertise app-tool support, so descriptions
+    say "if your client lists them". **Unknown whether Claude.ai calls app tools yet**; worth
+    probing.
+- **Python server-side set**: `anymcpapp_set_state(instance, state)`.
+  - It checks keys against the schema (no private, binary or unknown keys), then
+    `setattr` under `hold_sync()` so validators and observers run.
+  - Captured outgoing updates are queued on the instance (`pending`). They're delivered before the
+    view's next comm reply, or by a `sync` comm message.
+  - The view polls `sync` only for backend widgets that ask (`sync_interval_ms`, default 2000;
+    `AnyMcpApp(sync_interval_ms=0)` disables it). It polls only while visible, backs off ×1.5 to
+    30 s when idle, resets on activity, and stops on teardown or remount.
+  - Polling is the only way to reach an already-rendered view: MCP Apps has no host→view push for
+    other tool calls.
+- **Frontend-only without app tools**: there is no server state to change, so the model is told
+  to call the widget tool again with the full desired state (a new copy is displayed).
+- **Verified**:
+  - 77 JS tests, including app tools (list, get, set, validation, batching, backend flush), sync
+    polling with backoff and teardown, and describe text.
+  - 17 Python tests, including set_state validators/observers/errors, sync, pending-before-update
+    ordering, descriptions, and payload.
+  - Browser e2e 30/30. The emulated host now issues host→view `tools/list` / `tools/call` like a real
+    host would.
+    - npx and static: the model sets the Clicker through app tools, the view re-renders, the model
+      context updates, bad types are rejected, and there are no server calls.
+    - Python: `anymcpapp_set_state` → the view syncs and shows Python's observer result. The app
+      tool's set returns the validator-capped value.
+

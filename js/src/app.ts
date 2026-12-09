@@ -3,12 +3,15 @@
  *   tool result (structuredContent.anymcpapp) -> load ESM/CSS, build model, mount widget
  *   model.save_changes() / model.send()        -> app-only tool `anymcpapp_comm` on the server
  *   widget state                               -> ui/update-model-context (so the LLM can see it)
+ *   app-provided tools <widget>_get/set_state  -> let the LLM read and change the live widget
+ *   backend changes made by the model          -> periodic `sync` round trips (Python server)
  *   host theme / style variables               -> document
  */
 import { applyDocumentTheme, applyHostFonts, applyHostStyleVariables } from "@modelcontextprotocol/ext-apps";
 import { removeBuffers, putBuffers } from "./buffers.ts";
 import { loadCss, loadModule, type LoadMethod } from "./loader.ts";
 import { McpModel, type ModelTransport } from "./model.ts";
+import { appToolDescriptions, appToolNames, validatePatch } from "./describe.ts";
 import {
   COMM_TOOL,
   PROTOCOL_VERSION,
@@ -30,6 +33,10 @@ export interface AppLike {
   updateModelContext(params: { content?: any[]; structuredContent?: Record<string, unknown> }): Promise<unknown>;
   getHostContext(): any;
   getHostCapabilities(): any;
+  /** App-provided tools (MCP Apps draft); the App must declare the `tools` capability. */
+  oncalltool?: ((params: { name: string; arguments?: Record<string, unknown> }, extra?: any) => Promise<any>) | undefined;
+  onlisttools?: ((params?: any, extra?: any) => Promise<{ tools: any[] }>) | undefined;
+  sendToolListChanged?(params?: any): Promise<void>;
 }
 
 export interface RuntimeOptions {
@@ -86,6 +93,8 @@ export class AnyMcpAppRuntime {
   #payload: WidgetPayload | null = null;
   #contextTimer: ReturnType<typeof setTimeout> | null = null;
   #loading: Promise<void> = Promise.resolve();
+  #syncTimer: ReturnType<typeof setTimeout> | null = null;
+  #syncDelay = 0;
 
   constructor(options: RuntimeOptions) {
     this.#opts = { modelContextDebounceMs: 750, modelContextMaxChars: 8000, loadModule, ...options };
@@ -98,7 +107,12 @@ export class AnyMcpAppRuntime {
       this.#loading = this.#loading.then(() => this.handleToolResult(result));
     };
     app.onhostcontextchanged = (ctx) => applyHostContext(ctx);
+    if ("oncalltool" in app || "onlisttools" in app) {
+      app.onlisttools = async () => ({ tools: this.appTools() });
+      app.oncalltool = async (params) => this.callAppTool(params.name, params.arguments ?? {});
+    }
     app.onteardown = async () => {
+      this.#stopSync();
       await this.#mounted?.destroy();
       this.#mounted = null;
       return {};
@@ -130,6 +144,7 @@ export class AnyMcpAppRuntime {
 
     try {
       this.state.status = "loading";
+      this.#stopSync();
       await this.#mounted?.destroy();
       this.#mounted = null;
       this.#payload = payload;
@@ -138,7 +153,10 @@ export class AnyMcpAppRuntime {
       putBuffers(state, payload.buffer_paths, payload.buffers);
       const backend = payload.backend !== false;
       const model = new McpModel(state, backend ? this.#transport(payload) : null, {
-        onStateChange: (s) => this.#scheduleModelContext(s),
+        onStateChange: (s) => {
+          this.#scheduleModelContext(s);
+          if (payload.sync_interval_ms) this.#syncDelay = payload.sync_interval_ms; // active again: poll sooner
+        },
         onError: (e) => console.error("[anymcpapp] backend round trip failed", e),
       });
 
@@ -159,6 +177,8 @@ export class AnyMcpAppRuntime {
         model,
         error: undefined,
       } satisfies RuntimeState);
+      this.#opts.app.sendToolListChanged?.().catch(() => {}); // our app tools now exist
+      if (backend) this.#startSync(payload, model);
     } catch (e) {
       this.#fail(e instanceof AggregateError ? `${e.message}: ${e.errors.map(String).join("; ")}` : String(e));
     }
@@ -187,6 +207,86 @@ export class AnyMcpAppRuntime {
         return res.messages ?? [];
       },
     };
+  }
+
+  /** App-provided tools for the displayed widget (empty until one is ready). */
+  appTools(): any[] {
+    const payload = this.#payload;
+    if (!payload || this.state.status !== "ready") return [];
+    const names = appToolNames(payload.widget);
+    const backend = payload.backend !== false;
+    const desc = appToolDescriptions(payload.widget, payload.instance, payload.state_schema, backend);
+    const schema = payload.state_schema ?? {};
+    return [
+      {
+        name: names.get,
+        title: `Read ${payload.widget} state`,
+        description: desc.get,
+        inputSchema: { type: "object", properties: {} },
+        annotations: { readOnlyHint: true },
+      },
+      {
+        name: names.set,
+        title: `Change ${payload.widget} state`,
+        description: desc.set,
+        inputSchema: {
+          type: "object",
+          properties: schema.properties ?? {},
+          additionalProperties: schema.additionalProperties ?? true,
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      },
+    ];
+  }
+
+  /** Handle a host call to one of `appTools()`. */
+  async callAppTool(name: string, args: Record<string, unknown>): Promise<any> {
+    const payload = this.#payload;
+    const model = this.state.model;
+    if (!payload || !model || this.state.status !== "ready") throw new Error(`no widget is ready (tool ${name})`);
+    const names = appToolNames(payload.widget);
+    const result = (verb: string) => {
+      const state = describeState(model.snapshot());
+      return {
+        content: [{ type: "text", text: `${verb} the "${payload.widget}" widget (instance "${payload.instance}"). Current state: ${JSON.stringify(state)}` }],
+        structuredContent: { widget: payload.widget, instance: payload.instance, state },
+      };
+    };
+    if (name === names.get) {
+      await model.flush();
+      return result("Read");
+    }
+    if (name === names.set) {
+      const errors = Object.keys(args).length ? validatePatch(args, payload.state_schema) : ["pass at least one state key to change"];
+      if (errors.length) return { isError: true, content: [{ type: "text", text: `Not changed: ${errors.join("; ")}.` }] };
+      model.setMany(args); // all keys first, then change events (as one Jupyter update message would)
+      model.save_changes();
+      await model.flush(); // backend: Python validators/observers have run and their changes are applied
+      return result("Updated");
+    }
+    throw new Error(`unknown tool ${name}`);
+  }
+
+  /** Poll the backend for changes made outside the view (e.g. `anymcpapp_set_state`), backing off when idle. */
+  #startSync(payload: WidgetPayload, model: McpModel): void {
+    const base = payload.sync_interval_ms;
+    if (!base || base <= 0) return;
+    const max = Math.max(base, 30_000);
+    this.#syncDelay = base;
+    const tick = async () => {
+      if (this.state.model !== model) return;
+      if (typeof document === "undefined" || document.visibilityState !== "hidden") {
+        const changed = await model.sync();
+        this.#syncDelay = changed ? base : Math.min(max, Math.round(this.#syncDelay * 1.5));
+      }
+      if (this.state.model === model) this.#syncTimer = setTimeout(tick, this.#syncDelay);
+    };
+    this.#syncTimer = setTimeout(tick, this.#syncDelay);
+  }
+
+  #stopSync(): void {
+    if (this.#syncTimer) clearTimeout(this.#syncTimer);
+    this.#syncTimer = null;
   }
 
   #scheduleModelContext(state: Record<string, unknown>): void {

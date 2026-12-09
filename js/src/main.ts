@@ -6,7 +6,8 @@ import { App } from "@modelcontextprotocol/ext-apps";
 import { AnyMcpAppRuntime } from "./app.ts";
 
 const root = document.getElementById("anymcpapp-root") ?? document.body.appendChild(document.createElement("div"));
-const app = new App({ name: "anymcpapp", version: "0.1.0" });
+// `tools`: the view provides <widget>_get_state / <widget>_set_state to hosts that support app tools.
+const app = new App({ name: "anymcpapp", version: "0.1.0" }, { tools: { listChanged: true } });
 const runtime = new AnyMcpAppRuntime({ root, app });
 
 // Exposed for debugging and end-to-end tests.

@@ -9,6 +9,7 @@
  */
 import { fromJsonSchema, McpServer, createMcpHandler, type CallToolResult } from "@modelcontextprotocol/server";
 import { PROTOCOL_VERSION, RESULT_KEY, type Source, type WidgetPayload } from "../protocol.ts";
+import { resultText, toolDescriptionSuffix } from "../describe.ts";
 import {
   ANY_OBJECT_SCHEMA,
   DEFAULT_CDNS,
@@ -160,16 +161,12 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
       buffers: [],
       model_context: w.modelContext !== false,
       backend: false,
+      state_schema: w.inputSchema ?? ANY_OBJECT_SCHEMA,
     };
     let summary = JSON.stringify(state);
     if (summary.length > 4000) summary = `${summary.slice(0, 4000)}… (truncated)`;
     return {
-      content: [
-        {
-          type: "text",
-          text: `Displayed the "${w.name}" widget to the user (instance "${instance}"). Initial state: ${summary}`,
-        },
-      ],
+      content: [{ type: "text", text: resultText(w.name, instance, summary, false) }],
       structuredContent: { [RESULT_KEY]: payload },
     };
   }
@@ -180,8 +177,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
       const uri = `ui://anymcpapp/${w.name}.html`;
       const description =
         `${w.description ?? `Display the ${w.name} widget.`}\n\n` +
-        "Renders an interactive widget for the user. Arguments are the widget's initial state. " +
-        (w.modelContext !== false ? "The user's later changes are reported to you automatically." : "");
+        toolDescriptionSuffix({ widget: w.name, schema: w.inputSchema, backend: false, modelContext: w.modelContext !== false });
       server.registerTool(
         w.name,
         {

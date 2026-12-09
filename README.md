@@ -67,6 +67,23 @@ binary traits), because that doesn't run frontend-only.
 Frontend-only limits: `model.send()` is a no-op, `experimental.invoke()` rejects, and Python code
 doesn't run. For those, use the Python server.
 
+### What the model knows about widget state
+
+Every widget tool describes its state to the model: each key from the schema (type, default,
+description), and how to read and change it after the widget is displayed.
+
+| | frontend-only (`npx anymcpapp`, serverless, static) | Python server (`uvx anymcpapp`) |
+|---|---|---|
+| set initially | widget tool arguments | widget tool arguments |
+| user's changes | pushed into the model's context | pushed into the model's context |
+| read / change the live widget | `<widget>_get_state` / `<widget>_set_state`, provided by the view (needs a host that supports app-provided tools) | `anymcpapp_get_state` / `anymcpapp_set_state` (Python validators and observers run; the view syncs within seconds), plus the view's tools |
+| fallback | call the widget tool again with the full state (shows a new copy) | — |
+
+`<widget>_set_state` takes only the keys to change, checks them against the schema (unknown
+keys, types, enums), applies them like one Jupyter update message, and returns the resulting state.
+App-provided tools come from the MCP Apps draft spec. Hosts don't advertise support, so the
+model is told to use them "if your client lists them".
+
 ### Publish widgets as static files (no server at all)
 
 Put your widgets on GitHub Pages (or S3, R2, any static host). Each user's MCP client then runs the
