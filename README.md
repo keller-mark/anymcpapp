@@ -1,9 +1,17 @@
 # anymcpapp
 
-**Goal**: ES modules that follow the [Anywidget Front-end Module (AFM)](https://github.com/manzt/anywidget/blob/main/paper/paper.md#a-standard-for-widget-front-end-modules)
-specification (`export default { initialize, render }`) should be usable as [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) with minimal extra work.
+🎉 Reuse current or future Anywidgets as MCP Apps.
 
-**Why**: Development of MCP Apps currently involves a lot of boilerplate setup code and security considerations. There may already be an Anywidget for your use case. The AFM spec satisfies most of what you want when developing an MCP App, in terms of state management and I/O.
+**Goal**: ES modules that follow the [Anywidget](https://github.com/manzt/anywidget) Front-end Module (AFM)
+[specification](https://github.com/manzt/anywidget/blob/main/paper/paper.md#a-standard-for-widget-front-end-modules) (`export default { initialize, render }`) should be usable as [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) with minimal extra work.
+
+**Why**: Development of MCP Apps currently involves a lot of boilerplate setup code and security considerations. There may already be an Anywidget for your use case. The AFM spec satisfies most of what you want when developing an MCP App, in terms of state management and I/O. Notice how [galleries of MCP App examples](https://github.com/modelcontextprotocol/ext-apps#examples) are eerily reminiscent of [showcases of Anywidgets](https://anywidget.dev/en/community/): maps, charts, sliders, rich media, etc.
+
+**Caveats**: Each MCP App still needs a server-side component, since the protocol involves making POST requests with dynamic IDs in their bodies. Therefore we cannot just host static files (e.g., on GH Pages or AWS S3) and trick the MCP Clients that connect via HTTP such as claude.ai into rendering the static `ui://` HTML that our statically-served files specify. The next-best solution seems to be:
+- If you only need your MCP App to work in Claude Desktop (or any clients that allows stdio-based MCP): Use the local stateless `npx`-based NodeJS anymcpapp server.
+- If you need your MCP App to work in Claude.ai (the web app, or any client that only allows HTTP-based MCP): Use the free tier of a serverless platform such as AWS Lambda, Cloudflare, etc. with the Infrastructure-as-Code files provided here.
+
+If you work at Anthropic and you are reading this: please update the MCP App protocol so that it is compatible with hosting app definitions in static file hosting services such as GitHub Pages or AWS S3. I do not want to maintain a server just to serve what is effectively a static string value (my ESM/HTML string).
 
 ## Usage
 
@@ -215,10 +223,10 @@ node js/scripts/check-endpoint.mjs https://<deployment>/mcp       # smoke-test a
 
 ## Citation
 
-If you use **anywidget** in your work, please consider citing the following
+If you use **anymcpapp** in your work, please consider citing the following
 publications:
 
-[JOSS paper](https://joss.theoj.org/papers/10.21105/joss.06939) describing
+Anywidget [JOSS paper](https://joss.theoj.org/papers/10.21105/joss.06939) describing
 the overall project and vision:
 
 ```bibtex
@@ -226,7 +234,7 @@ the overall project and vision:
   title = {anywidget: reusable widgets for interactive analysis and visualization in computational notebooks},
   volume = {9},
   url = {https://doi.org/10.21105/joss.06939},
-  doi = {10.21105/joss.06939},
+  doi = {10.21105/joss.06939
   number = {102},
   journal = {Journal of Open Source Software},
   author = {Manz, Trevor and Abdennur, Nezar and Gehlenborg, Nils},
@@ -236,7 +244,7 @@ the overall project and vision:
 }
 ```
 
-[SciPy paper](https://proceedings.scipy.org/articles/NRPV2311), detailing
+Anywidget [SciPy paper](https://proceedings.scipy.org/articles/NRPV2311), detailing
 the motivation and approach behind Jupyter Widget ecosystem compatibility:
 
 ```bibtex
