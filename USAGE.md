@@ -556,6 +556,9 @@ class Counter(anywidget.AnyWidget):
   The class docstring becomes the tool description.
 - Add the script's dependencies with `uvx --with numpy --with pandas anymcpapp …`, or
   `--with-editable .` for a local package.
+- Declare the origins the widget fetches data from (or embeds) with a `_csp` class attribute,
+  such as `_csp = {"connectDomains": ["https://*.s3.amazonaws.com"]}`. Both servers add them to the
+  view's CSP, and `export` writes them into the manifest's `csp`. Plain anywidget ignores it.
 - **Python server:** use the class as-is; everything runs.
 - **Frontend-only (`npx`, serverless):** `export` it first. That writes the ESM, CSS, and a
   manifest whose schema is generated from the traits. `export` warns about anything that can't

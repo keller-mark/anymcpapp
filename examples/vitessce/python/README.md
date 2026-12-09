@@ -1,0 +1,53 @@
+# anymcpapp-example-vitessce
+
+An example for [anymcpapp](https://github.com/keller-mark/anymcpapp): [Vitessce](https://vitessce.io)
+(spatial and single-cell data visualization) written as an ordinary [anywidget](https://anywidget.dev),
+served as an MCP App. It is a simplified version of `VitessceWidget` from
+[vitessce-python](https://github.com/vitessce/vitessce-python): it takes a
+[Vitessce view config](https://vitessce.io/docs/view-config-json/) as JSON, and has no
+`VitessceConfig` object, local data server, plugins or page mode.
+
+**As an MCP server** (the Python server: data URLs in the config are checked by a validator,
+and the model can change the displayed view in place with `anymcpapp_set_state`):
+
+```sh
+uvx anymcpapp-example-vitessce --stdio                 # stdio, for Claude Desktop / Claude Code / VS Code
+uvx anymcpapp-example-vitessce --port 3001             # Streamable HTTP at http://127.0.0.1:3001/mcp
+claude mcp add vitessce -- uvx anymcpapp-example-vitessce --stdio
+```
+
+It accepts every `anymcpapp serve` option (`--host`, `--port`, `--public-url`, `--stdio`).
+
+**In a notebook:**
+
+```python
+from anymcpapp_example_vitessce import Vitessce, SAMPLE_CONFIG
+
+Vitessce(config=SAMPLE_CONFIG, height=500, theme="light")
+```
+
+State (the tool's arguments): `config` (the view config; the user's interactions, such as
+zooming or selecting cell sets, update it), `height` (pixels) and `theme` (`auto` / `light` / `dark`).
+
+## Where data can come from
+
+MCP App views run under a Content Security Policy that only allows the origins a server declares.
+This widget declares (`Vitessce._csp`, from `DATA_DOMAINS`):
+
+| host | origins |
+|---|---|
+| vitessce.io | `https://vitessce.io`, `https://*.vitessce.io` |
+| AWS S3 | `https://s3.amazonaws.com`, `https://*.s3.amazonaws.com`, and `https://s3.<region>.amazonaws.com`, `https://*.s3.<region>.amazonaws.com` for each region |
+| Google Cloud Storage | `https://storage.googleapis.com`, `https://*.storage.googleapis.com` |
+| Cloudflare R2 | `https://*.r2.dev`, `https://*.r2.cloudflarestorage.com` |
+
+Data URLs must be absolute `https://` URLs on one of these, and the bucket must send CORS headers.
+R2 buckets on a custom domain are not covered. The Python server rejects a config with other
+URLs, and the view shows a warning listing them.
+
+Vitessce decodes some formats (e.g. Blosc-compressed Zarr) with WebAssembly and runs some loaders
+in Web Workers. Hosts whose CSP allows both (Claude.ai does) can show every format; under the
+strict CSP in the MCP Apps spec, those formats fail to load.
+
+The same widget without Python is on npm as
+[`anymcpapp-example-vitessce`](https://www.npmjs.com/package/anymcpapp-example-vitessce).

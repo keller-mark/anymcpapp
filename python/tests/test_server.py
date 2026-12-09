@@ -84,6 +84,9 @@ async def test_resource_csp_and_html():
         # absolute-URL imports in the widget's ESM are detected and declared
         assert "https://cdn.skypack.dev" in meta["ui://anymcpapp/d3_chart.html"]["resourceDomains"]
         assert "https://cdn.skypack.dev" not in counter_csp["resourceDomains"]
+        # domains declared by the class's _csp attribute
+        assert "https://*.data.example.org" in meta["ui://anymcpapp/d3_chart.html"]["connectDomains"]
+        assert "https://*.data.example.org" not in counter_csp["connectDomains"]
 
 
 async def test_create_instance_payload():

@@ -16,7 +16,7 @@ import anywidget
 import traitlets
 
 from ._comm import encode_state
-from ._widget import WidgetSpec, input_schema, is_href
+from ._widget import WidgetSpec, class_csp, input_schema, is_href
 
 
 def python_behaviour(cls: type[anywidget.AnyWidget]) -> list[str]:
@@ -76,6 +76,8 @@ def export_widget(cls: type[anywidget.AnyWidget], out_dir: str | Path, *, name: 
     manifest["inputSchema"] = schema
     if initial_state:
         manifest["initialState"] = initial_state
+    if csp := class_csp(cls):
+        manifest["csp"] = csp
 
     path = out / f"{tool}.widget.json"
     path.write_text(json.dumps(manifest, indent=2) + "\n")

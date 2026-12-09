@@ -41,7 +41,17 @@ from starlette.responses import Response
 from ._comm import CaptureComm, deliver, encode_state, filter_messages, reconcile
 from ._describe import result_text, tool_description_suffix
 from ._protocol import COMM_TOOL, GET_STATE_TOOL, PROTOCOL_VERSION, RESULT_KEY, SET_STATE_TOOL, SYNC_INTERVAL_MS
-from ._widget import WidgetSpec, asset, content_hash, import_origins, input_schema, is_href, origin_of
+from ._widget import (
+    WidgetSpec,
+    asset,
+    class_csp,
+    content_hash,
+    import_origins,
+    input_schema,
+    is_href,
+    merge_csp,
+    origin_of,
+)
 
 RESOURCE_MIME_TYPE = "text/html;profile=mcp-app"
 
@@ -222,7 +232,8 @@ class AnyMcpApp:
         model_context:
             Mirror the widget's state into the model's context as the user interacts with it.
         csp:
-            Extra CSP domains: ``{"resourceDomains": [...], "connectDomains": [...]}``.
+            Extra CSP domains: ``{"resourceDomains": [...], "connectDomains": [...]}``, added to
+            those the class declares in its ``_csp`` attribute.
         """
         if not (isinstance(cls, type) and issubclass(cls, anywidget.AnyWidget)):
             raise TypeError(f"{cls!r} is not an anywidget.AnyWidget subclass")
@@ -230,7 +241,7 @@ class AnyMcpApp:
         if tool_name in self._specs or tool_name in (COMM_TOOL, GET_STATE_TOOL, SET_STATE_TOOL):
             raise ValueError(f"a tool named {tool_name!r} is already registered")
         doc = description or inspect.getdoc(cls) or f"Display the {cls.__name__} widget."
-        spec = WidgetSpec(cls=cls, name=tool_name, description=doc, model_context=model_context, csp=dict(csp or {}))
+        spec = WidgetSpec(cls=cls, name=tool_name, description=doc, model_context=model_context, csp=merge_csp(class_csp(cls), csp))
         self._specs[tool_name] = spec
         self._schemas[tool_name] = input_schema(spec)
         uri = f"ui://anymcpapp/{tool_name}.html"
