@@ -14,6 +14,9 @@
 
 ## Usage
 
+👷 Under construction and subject to change 🚧
+
+
 Pick your **scenario** (how your MCP client will connect) and open its section. Each one gives
 the command for each **starting point** (what you have): an ESM string, a URL to hosted ESM, a
 Python script with a widget class, or an anymcpapp manifest.
