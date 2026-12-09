@@ -1,0 +1,15 @@
+{
+  "name": {{ name | json }},
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "widgets": "anymcpapp bundle widgets --out src/widgets.generated.js",
+    "local": "anymcpapp --http widgets"
+  },
+  "dependencies": {
+    "anymcpapp": {{ anymcpapp | json }}
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

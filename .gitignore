@@ -1,2 +1,9 @@
 references/
 node_modules/
+probe/results/
+__pycache__/
+python/src/anymcpapp/static/anymcpapp.js
+.venv/
+*.tgz
+python/dist/
+*.mcpb

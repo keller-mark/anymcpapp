@@ -1,0 +1,13 @@
+# Dependencies of the {{ name }} MCP bundle (installed by the host with uv).
+[project]
+name = {{ name | json }}
+version = {{ version | json }}
+requires-python = ">=3.10"
+dependencies = [
+{%- for dep in dependencies %}
+    {{ dep | json }},
+{%- endfor %}
+]
+
+[tool.uv]
+package = false

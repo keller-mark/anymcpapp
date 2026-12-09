@@ -1,0 +1,3 @@
+import { app } from "./src/app.js";
+
+Deno.serve((request) => app.fetch(request));

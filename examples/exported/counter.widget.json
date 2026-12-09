@@ -1,0 +1,21 @@
+{
+  "name": "counter",
+  "description": "A button that counts clicks. The server doubles the count (a Python observer) and caps it at 100.",
+  "esm": "./counter.js",
+  "css": "./counter.css",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "count": {
+        "type": "integer",
+        "description": "Starting count",
+        "default": 0
+      },
+      "doubled": {
+        "type": "integer",
+        "default": 0
+      }
+    },
+    "additionalProperties": false
+  }
+}

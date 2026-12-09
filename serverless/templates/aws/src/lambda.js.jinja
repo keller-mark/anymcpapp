@@ -1,0 +1,4 @@
+import { toLambdaHandler } from "anymcpapp/adapters";
+import { app } from "./app.js";
+
+export const handler = toLambdaHandler(app.fetch);

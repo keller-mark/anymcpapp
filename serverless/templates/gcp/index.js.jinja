@@ -1,0 +1,5 @@
+import * as functions from "@google-cloud/functions-framework";
+import { toNodeListener } from "anymcpapp/adapters";
+import { app } from "./src/app.js";
+
+functions.http("mcp", toNodeListener(app.fetch));

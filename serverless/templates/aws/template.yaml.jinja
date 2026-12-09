@@ -1,0 +1,36 @@
+# AWS SAM template: https://docs.aws.amazon.com/serverless-application-model/
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: anymcpapp MCP server ({{ name }})
+
+Resources:
+  McpFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ./
+      Handler: lambda.handler
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 30
+      # Public URL. SAM adds the resource policy it needs (lambda:InvokeFunctionUrl, plus
+      # lambda:InvokeFunction restricted to URL calls). The app sends its own CORS headers.
+      FunctionUrlConfig:
+        AuthType: NONE
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Format: esm
+        Target: es2022
+        OutExtension:
+          - .js=.mjs
+        EntryPoints:
+          - src/lambda.js
+        # Some dependencies use require(); give ESM output a require() to call.
+        Banner:
+          - js=import { createRequire } from "node:module"; const require = createRequire(import.meta.url);
+
+Outputs:
+  McpUrl:
+    Description: MCP endpoint (add this URL as a custom connector)
+    Value: !Sub "${McpFunctionUrl.FunctionUrl}mcp"

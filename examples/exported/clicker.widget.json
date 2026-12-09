@@ -1,0 +1,22 @@
+{
+  "name": "clicker",
+  "description": "A click counter with no Python-side behaviour, so it can be exported and served frontend-only.",
+  "esm": "./clicker.js",
+  "css": "./clicker.css",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "count": {
+        "type": "integer",
+        "description": "Starting count",
+        "default": 0
+      },
+      "label": {
+        "type": "string",
+        "description": "Button label",
+        "default": "clicks"
+      }
+    },
+    "additionalProperties": false
+  }
+}

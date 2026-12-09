@@ -1,0 +1,10 @@
+{% extends "_common/README.md.jinja" %}
+{% block title %}Vercel Functions{% endblock %}
+{% block free %}Hobby plan (personal, non-commercial use): 1M function invocations/month, no card required.{% endblock %}
+{% block deploy -%}
+1. `npx vercel login`.
+2. `npm run deploy` (the first run asks to create/link a project).
+
+Or push this directory to GitHub and import it at https://vercel.com/new: it deploys on every push.
+{%- endblock %}
+{% block url %}https://{{ name }}.vercel.app/mcp (or `/api/mcp`){% endblock %}
