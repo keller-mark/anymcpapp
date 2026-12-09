@@ -7,10 +7,10 @@ specification (`export default { initialize, render }`) should be usable as [MCP
 
 ## Citation
 
-If you use **anywidget** in your work, please consider citing the following
+If you use **anymcpapp** in your work, please consider citing the following
 publications:
 
-[JOSS paper](https://joss.theoj.org/papers/10.21105/joss.06939) describing
+Anywidget [JOSS paper](https://joss.theoj.org/papers/10.21105/joss.06939) describing
 the overall project and vision:
 
 ```bibtex
@@ -28,7 +28,7 @@ the overall project and vision:
 }
 ```
 
-[SciPy paper](https://proceedings.scipy.org/articles/NRPV2311), detailing
+Anywidget [SciPy paper](https://proceedings.scipy.org/articles/NRPV2311), detailing
 the motivation and approach behind Jupyter Widget ecosystem compatibility:
 
 ```bibtex
