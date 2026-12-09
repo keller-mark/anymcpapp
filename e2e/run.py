@@ -13,7 +13,7 @@ End-to-end test: the real anymcpapp servers (frontend-only npx server and opt-in
 + the built view runtime, in real browsers, inside an emulated MCP Apps host.
 
 For each (browser x CSP profile x asset delivery):
-  - starts `python -m anymcpapp examples.demo_widgets:Counter examples.demo_widgets:Tripler`
+  - starts `python -m anymcpapp examples/counter/demo_widgets.py:Counter examples/counter/demo_widgets.py:Tripler`
     (delivery "inline": no PUBLIC_URL, ESM sent in the tool result; "url": PUBLIC_URL set,
     ESM served by the server and imported by URL)
   - calls the widget tool over MCP, reads its UI resource, and renders the view in a sandboxed
@@ -340,7 +340,7 @@ def start_static_host() -> str:
     site = tempfile.mkdtemp(prefix="anymcpapp-site-")
     subprocess.run(
         [os.environ.get("NODE", "node"), str(ROOT / "js/dist/cli.js"), "static", "--force", "--out", site,
-         str(ROOT / "examples/exported/clicker.widget.json")],
+         str(ROOT / "examples/counter/exported/clicker.widget.json")],
         check=True, stdout=subprocess.DEVNULL,
     )
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", STATIC_PORT), functools.partial(_CorsStaticHandler, directory=site))
@@ -360,17 +360,17 @@ async def static_scenarios(page_factory, host, session, key, profile, delivery):
 
 SERVERS = {
     "python": (
-        ["uv", "run", "--project", str(ROOT / "python"), "anymcpapp", "examples.demo_widgets:Counter", "examples.demo_widgets:Tripler"],
+        ["uv", "run", "--project", str(ROOT / "python"), "anymcpapp", "examples/counter/demo_widgets.py:Counter", "examples/counter/demo_widgets.py:Tripler"],
         python_scenarios,
     ),
     "npx": (
         [os.environ.get("NODE", "node"), str(ROOT / "js/dist/cli.js"), "--http", "--host", "127.0.0.1", "--port", str(SERVER_PORT),
-         "examples/exported/clicker.widget.json"],
+         "examples/counter/exported/clicker.widget.json"],
         npx_scenarios,
     ),
     "npx-state": (
         [os.environ.get("NODE", "node"), str(ROOT / "js/dist/cli.js"), "--http", "--state", "--host", "127.0.0.1",
-         "--port", str(SERVER_PORT), "examples/exported/clicker.widget.json"],
+         "--port", str(SERVER_PORT), "examples/counter/exported/clicker.widget.json"],
         functools.partial(npx_scenarios, stateless=False),
     ),
     "static": (
@@ -392,8 +392,8 @@ async def main():
 
     if not (ROOT / "python/src/anymcpapp/static/anymcpapp.js").is_file() or not (ROOT / "js/dist/cli.js").is_file():
         sys.exit("not built: run `pnpm run build` in js/")
-    if not (ROOT / "examples/exported/clicker.widget.json").is_file():
-        sys.exit("run: uv run --project python anymcpapp export examples.demo_widgets:Clicker --out examples/exported")
+    if not (ROOT / "examples/counter/exported/clicker.widget.json").is_file():
+        sys.exit("run: uv run --project python anymcpapp export examples/counter/demo_widgets.py:Clicker --out examples/counter/exported")
 
     failures = 0
     rows = []

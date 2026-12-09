@@ -1,0 +1,51 @@
+/* light-dark() follows the host's theme (the runtime sets color-scheme on the document). */
+.amx-bar-chart {
+  --amx-series-1: light-dark(#257de0, #338ced);
+  --amx-text: light-dark(#191919, #efefef);
+  --amx-text-2: light-dark(#666666, #9c9c9c);
+  --amx-grid: light-dark(#e5e5e5, #333333);
+  --amx-surface: light-dark(#ffffff, #191919);
+  position: relative;
+  color: var(--amx-text);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.amx-bar-chart .amx-title { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+.amx-bar-chart .amx-chart { position: relative; }
+.amx-bar-chart svg { display: block; max-width: 100%; height: auto; overflow: visible; }
+.amx-bar-chart .amx-bars path {
+  fill: var(--amx-bar);
+  cursor: pointer;
+  outline: none;
+  transition: opacity 150ms;
+}
+.amx-bar-chart .amx-bars path.amx-dimmed { opacity: 0.35; }
+.amx-bar-chart .amx-bars path:hover,
+.amx-bar-chart .amx-bars path:focus-visible { opacity: 1; stroke: var(--amx-text); stroke-width: 1.5px; }
+.amx-bar-chart .amx-bars path.amx-selected { stroke: var(--amx-text); stroke-width: 2px; }
+.amx-bar-chart .amx-values text { fill: var(--amx-text); font-size: 11px; font-variant-numeric: tabular-nums; }
+.amx-bar-chart .amx-grid line { stroke: var(--amx-grid); }
+.amx-bar-chart .amx-grid line.amx-zero { stroke: var(--amx-text-2); }
+.amx-bar-chart .amx-grid text,
+.amx-bar-chart .amx-axis text,
+.amx-bar-chart .amx-axis-label { fill: var(--amx-text-2); font-size: 11px; }
+.amx-bar-chart .amx-axis-label { text-anchor: end; }
+.amx-bar-chart .amx-tooltip {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--amx-surface);
+  color: var(--amx-text);
+  border: 1px solid var(--amx-grid);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+  font-variant-numeric: tabular-nums;
+}
+.amx-bar-chart .amx-status { color: var(--amx-text-2); font-size: 12px; min-height: 1.4em; }
+.amx-bar-chart details { margin-top: 4px; color: var(--amx-text-2); font-size: 12px; }
+.amx-bar-chart summary { cursor: pointer; }
+.amx-bar-chart table { border-collapse: collapse; margin-top: 4px; color: var(--amx-text); }
+.amx-bar-chart th,
+.amx-bar-chart td { padding: 2px 12px 2px 0; text-align: left; }
+.amx-bar-chart td:last-child { text-align: right; font-variant-numeric: tabular-nums; }

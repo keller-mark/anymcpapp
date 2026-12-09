@@ -1,0 +1,34 @@
+# anymcpapp-example-bar-chart
+
+An example for [anymcpapp](https://github.com/keller-mark/anymcpapp): a [D3](https://d3js.org) bar
+chart written as an ordinary [anywidget](https://anywidget.dev), served as an MCP App.
+
+**As an MCP server** (the Python server: data is cleaned by a validator, and the model can
+change the displayed chart in place with `anymcpapp_set_state`):
+
+```sh
+uvx anymcpapp-example-bar-chart --stdio                 # stdio, for Claude Desktop / Claude Code / VS Code
+uvx anymcpapp-example-bar-chart --port 3001             # Streamable HTTP at http://127.0.0.1:3001/mcp
+claude mcp add bar-chart -- uvx anymcpapp-example-bar-chart --stdio
+```
+
+It accepts every `anymcpapp serve` option (`--host`, `--port`, `--public-url`, `--stdio`).
+
+**In a notebook:**
+
+```python
+from anymcpapp_example_bar_chart import BarChart
+
+BarChart(
+    data=[{"label": "Mon", "value": 12}, {"label": "Tue", "value": 19}],
+    title="Orders per day",
+    value_label="orders",
+    sort="descending",
+)
+```
+
+State (the tool's arguments): `data` (`[{"label", "value"}]`), `title`, `value_label`, `color`,
+`sort` (`none` / `ascending` / `descending`) and `selected` (the label of the bar the user clicked).
+
+The same widget without Python is on npm as
+[`anymcpapp-example-bar-chart`](https://www.npmjs.com/package/anymcpapp-example-bar-chart).

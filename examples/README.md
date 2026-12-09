@@ -1,0 +1,90 @@
+# Examples
+
+| directory | widget | PyPI (`uvx`) | npm (`npx`) |
+|---|---|---|---|
+| [`counter/`](counter) | `Counter`, `Tripler`, `Clicker`: minimal widgets used by the e2e tests | (not published) | (not published) |
+| [`bar-chart/`](bar-chart) | a D3 bar chart (D3 imported from esm.sh) | `anymcpapp-example-bar-chart` | `anymcpapp-example-bar-chart` |
+| [`todo-list/`](todo-list) | a React todo list (React + htm imported from esm.sh, no build step) | `anymcpapp-example-todo-list` | `anymcpapp-example-todo-list` |
+
+Each published example has the same layout:
+
+```
+<example>/
+  python/                   PyPI package anymcpapp-example-<example>
+    pyproject.toml          [project.scripts] runs the anymcpapp Python server with the widget;
+                            [tool.anymcpapp-example] widget = "module:Class" (read by release.py)
+    src/anymcpapp_example_<example>/
+      __init__.py           the anywidget class (+ main())
+      widget.js, widget.css its front-end module, loaded with _esm = Path(...)
+  exported/                 npm package anymcpapp-example-<example>
+    package.json, bin.mjs   bin runs `anymcpapp [options] <this directory>`
+    <tool>.js/.css/.widget.json   written by `anymcpapp export` (don't edit by hand)
+```
+
+The Python class is the source of truth. `exported/` is its frontend-only export, so edit
+`widget.js` / `widget.css` / the traits and re-export.
+
+## Try them
+
+```sh
+uvx anymcpapp-example-bar-chart --stdio      # Python server (validators/observers run; in-place set_state)
+npx -y anymcpapp-example-bar-chart           # frontend-only server (stateless)
+```
+
+From this checkout, without publishing:
+
+```sh
+uv run --with-editable python --with-editable examples/bar-chart/python anymcpapp-example-bar-chart --stdio
+node js/dist/cli.js examples/bar-chart/exported    # after building js/
+```
+
+## Release
+
+`release.py` (a uv script) does every step for one or more examples (default: all):
+
+```sh
+uv run examples/release.py list                      # examples, package names, versions
+uv run examples/release.py version 0.2.0 bar-chart   # set the version in pyproject.toml and package.json
+uv run examples/release.py export                    # regenerate exported/ from the Python classes
+uv run examples/release.py build                     # export + wheel/sdist + npm tarball -> examples/dist/
+uv run examples/release.py publish --dry-run         # build, then `npm publish --dry-run` + `uv publish --dry-run`
+uv run examples/release.py publish                   # for real
+```
+
+The npm and PyPI packages always share a name and version (`build` refuses otherwise). `publish`
+uses your usual credentials: `npm login` (or a token in `.npmrc`) and `UV_PUBLISH_TOKEN` (or
+trusted publishing). Both registries reject re-publishing a version, so bump it first.
+
+To add an example: copy `bar-chart/` to `<name>/`, rename the module and class, set `name` and
+`[tool.anymcpapp-example] widget` in `python/pyproject.toml`, update `exported/package.json`
+(`name`, `bin`, `repository.directory`), delete the old
+exported files, and run `uv run examples/release.py export <name>`.
+
+## Portable `.mcpb` bundles from the published packages
+
+Once an example is published, `mcpb` builds two Claude Desktop bundles that refer to it only by
+its published name, so they install on any machine (see
+[Portable `.mcpb` bundles](../USAGE.md#portable-mcpb-bundles)):
+
+```sh
+(cd js && pnpm install && pnpm run build)   # mcpb/build.py needs the JS build
+uv run examples/release.py mcpb bar-chart
+# -> examples/dist/anymcpapp-example-bar-chart-node.mcpb    (frontend-only server, bundled)
+# -> examples/dist/anymcpapp-example-bar-chart-python.mcpb  (Python server, installed by uv)
+```
+
+These run the equivalent of:
+
+```sh
+uv run mcpb/build.py node npm:anymcpapp-example-bar-chart@0.1.0/bar_chart.widget.json
+uv run mcpb/build.py python anymcpapp_example_bar_chart:BarChart --with anymcpapp-example-bar-chart==0.1.0
+```
+
+- **node**: the manifest, ESM and CSS are fetched from jsDelivr when a widget is shown, and D3 /
+  React from esm.sh. The bundle contains only the server.
+- **python**: the bundle contains anymcpapp and a `pyproject.toml` that depends on the pinned
+  PyPI package. Claude Desktop installs it with uv on first launch.
+
+`--local` builds from this checkout instead, before anything is published: the node bundle
+inlines the exported files (portable), and the python bundle depends on the local
+`examples/<example>/python` path (works only on this machine; `build.py` warns about it).

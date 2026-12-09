@@ -2,7 +2,7 @@
 
 Serve them as MCP Apps:
 
-    uv run --project python python -m anymcpapp examples.demo_widgets:Counter examples.demo_widgets:Tripler
+    uv run --project python python -m anymcpapp examples/counter/demo_widgets.py:Counter examples/counter/demo_widgets.py:Tripler
 """
 
 import anywidget

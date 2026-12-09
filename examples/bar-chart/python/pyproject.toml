@@ -1,0 +1,27 @@
+[project]
+name = "anymcpapp-example-bar-chart"
+version = "0.1.0"
+description = "anymcpapp example: a D3 bar chart anywidget, served as an MCP App"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+keywords = ["anywidget", "mcp", "mcp-apps", "d3"]
+dependencies = [
+    "anymcpapp>=0.1.1",
+    "anywidget>=0.9",
+    "traitlets>=5",
+]
+
+[project.urls]
+Repository = "https://github.com/keller-mark/anymcpapp"
+
+[project.scripts]
+anymcpapp-example-bar-chart = "anymcpapp_example_bar_chart:main"
+
+[build-system]
+requires = ["uv_build>=0.12.22,<0.13.0"]
+build-backend = "uv_build"
+
+# Used by examples/release.py: the widget class to export and to bundle.
+[tool.anymcpapp-example]
+widget = "anymcpapp_example_bar_chart:BarChart"

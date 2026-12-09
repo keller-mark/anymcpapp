@@ -1,0 +1,33 @@
+{
+  "name": "todo_list",
+  "description": "An editable todo list, rendered with React. The user can add, check off, edit (double-click), delete and filter items.",
+  "esm": "./todo_list.js",
+  "css": "./todo_list.css",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "filter": {
+        "enum": [
+          "all",
+          "active",
+          "done"
+        ],
+        "type": "string",
+        "description": "Which items to show",
+        "default": "all"
+      },
+      "items": {
+        "items": {},
+        "type": "array",
+        "description": "Todos, in order, as a list of {\"text\": string, \"done\": boolean} objects (plain strings are accepted)",
+        "default": []
+      },
+      "title": {
+        "type": "string",
+        "description": "Heading shown above the list",
+        "default": "Todo"
+      }
+    },
+    "additionalProperties": false
+  }
+}

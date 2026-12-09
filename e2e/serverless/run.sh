@@ -31,7 +31,7 @@ start() { local log="$1"; shift; ("$@" >"$log" 2>&1) & PIDS+=($!); }
 
 echo "== building and packing anymcpapp (work dir: $WORK)"
 (cd "$ROOT/js" && pnpm run build >/dev/null 2>&1 && rm -f anymcpapp-*.tgz && pnpm pack >/dev/null && cp anymcpapp-*.tgz "$WORK/anymcpapp.tgz")
-WIDGETS=("$ROOT/examples/exported/clicker.widget.json" "$ROOT/examples/exported/counter.widget.json")
+WIDGETS=("$ROOT/examples/counter/exported/clicker.widget.json" "$ROOT/examples/counter/exported/counter.widget.json")
 
 failed=()
 for t in "${TARGETS[@]}"; do

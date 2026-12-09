@@ -1,6 +1,7 @@
 # Dependencies of the {{ name }} MCP bundle (installed by the host with uv).
 [project]
-name = {{ name | json }}
+# Suffixed so the bundle can depend on a package with the bundle's own name (--with <name>).
+name = {{ (name ~ "-mcpb-bundle") | json }}
 version = {{ version | json }}
 requires-python = ">=3.10"
 dependencies = [

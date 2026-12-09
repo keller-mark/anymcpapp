@@ -1,0 +1,19 @@
+#!/usr/bin/env node
+// Runs `anymcpapp [your options] <this package's *.widget.json>`, e.g.
+//   npx -y anymcpapp-example-todo-list                       # stdio (Claude Desktop, Claude Code, ...)
+//   npx -y anymcpapp-example-todo-list --http --port 3001    # http://127.0.0.1:3001/mcp
+//   npx -y anymcpapp-example-todo-list static --out site     # static files for GitHub Pages
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const pkg = createRequire(import.meta.url)("./package.json");
+// The anymcpapp CLI sits next to the package's main entry (dist/index.js -> dist/cli.js).
+const cli = join(dirname(createRequire(import.meta.url).resolve("anymcpapp")), "cli.js");
+
+const args = process.argv.slice(2);
+const serving = !["static", "bundle"].includes(args[0]);
+const hasName = args.some((a) => a === "--name" || a.startsWith("--name="));
+process.argv = [process.argv[0], cli, ...(serving && !hasName ? ["--name", pkg.name] : []), ...args, here];
+await import(pathToFileURL(cli).href);
