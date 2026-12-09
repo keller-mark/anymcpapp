@@ -535,5 +535,3 @@ the motivation and approach behind Jupyter Widget ecosystem compatibility:
 ```
 
 
-## Related work
-- https://github.com/keller-mark/anyhtmlwidget
