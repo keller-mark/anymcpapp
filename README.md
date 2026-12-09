@@ -25,7 +25,7 @@ Python script with a widget class, or an anymcpapp manifest.
   Cursor. Each user runs the server on their own machine, so nobody hosts anything.
 - **HTTP** gives you a URL to add as a remote ("custom") connector. Clients that only take URLs
   (Claude.ai web and mobile, ChatGPT) need it.
-- **`npx` and serverless are frontend-only:** a stateless server that only echoes tool arguments
+- **`npx` and serverless support frontend-only widgets:** a stateless server that only echoes tool arguments
   as the widget's initial state, with all logic in the ES module.
 - **The Python server hosts real anywidget instances:** validators, observers and
   `@anywidget.experimental.command` run, and the model can change state server-side
@@ -34,7 +34,7 @@ Python script with a widget class, or an anymcpapp manifest.
 ### Scenarios
 
 <details>
-<summary><b>stdio · <code>npx</code> (local, frontend-only)</b></summary>
+<summary><b>stdio · <code>npx</code> (local, frontend-only widgets)</b></summary>
 
 **From an [ESM string](#an-esm-string)** (saved as `widget.js`):
 
