@@ -158,7 +158,7 @@ uv run mcpb/build.py python counter.widget.json
 </details>
 
 <details>
-<summary><b>HTTP · serverless (frontend-only, free tier)</b></summary>
+<summary><b>HTTP · serverless (frontend-only widgets, targeting serverless platforms with free tiers)</b></summary>
 
 **From an [ESM string](#an-esm-string)** (saved as `widget.js`):
 
