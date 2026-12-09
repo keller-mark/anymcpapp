@@ -47,12 +47,12 @@ export function createExperimental(model: AnyModel, defaultTimeoutMs = 30_000): 
   } as Experimental;
 }
 
-/** Frontend-only mode: there is no Python side to answer commands, so fail fast instead of timing out. */
+/** No Python backend (frontend-only, or the npx server's state store): nothing answers commands, so fail fast instead of timing out. */
 const noBackendExperimental = {
   invoke: () =>
     Promise.reject(
       new Error(
-        "[anymcpapp] experimental.invoke needs a Python backend; this widget is served frontend-only. " +
+        "[anymcpapp] experimental.invoke needs a Python backend; this widget is served without one. " +
           "Serve it with the Python server (uvx anymcpapp ...) to use @anywidget.experimental.command.",
       ),
     ),
@@ -67,6 +67,7 @@ export class MountedWidget {
 
   private constructor() {}
 
+  /** `backend`: a Python backend answers `experimental.invoke` commands. */
   static async mount(def: WidgetDef, model: AnyModel, el: HTMLElement, { backend = true } = {}): Promise<MountedWidget> {
     const mounted = new MountedWidget();
     const signal = mounted.#controller.signal;

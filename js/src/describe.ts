@@ -10,6 +10,7 @@
  *   - hosts that support app-provided tools (MCP Apps draft): `<widget>_get_state` /
  *     `<widget>_set_state`, served by the displayed view itself
  *   - Python server: `anymcpapp_get_state` / `anymcpapp_set_state` server tools (the view syncs)
+ *   - npx server with a state store: the same server tools, without Python code running
  *   - frontend-only without app tools: call the widget tool again with the full state
  */
 
@@ -59,22 +60,25 @@ function stateSection(schema: JsonSchema | undefined): string {
 export interface DescribeOptions {
   widget: string;
   schema?: JsonSchema;
-  /** A server-side (Python) instance backs the view. */
+  /** A server-side instance backs the view. */
   backend: boolean;
+  /** The backend runs the widget's Python code (validators, observers). Default: `backend`. */
+  python?: boolean;
   /** The user's changes are mirrored into the model's context. */
   modelContext: boolean;
 }
 
 /** Appended to the widget tool's description. */
-export function toolDescriptionSuffix({ widget, schema, backend, modelContext }: DescribeOptions): string {
+export function toolDescriptionSuffix({ widget, schema, backend, python = backend, modelContext }: DescribeOptions): string {
   const app = appToolNames(widget);
   const after: string[] = [];
   if (modelContext) after.push("- The user's changes to this state are reported to you automatically.");
   if (backend) {
     after.push(
       `- Read the current state with \`${GET_STATE_TOOL}\` and change it with \`${SET_STATE_TOOL}\`, passing the ` +
-        "instance id from this tool's result. The widget's Python validators and observers run, and the " +
-        "displayed widget updates within a few seconds.",
+        "instance id from this tool's result. " +
+        (python ? "The widget's Python validators and observers run, and the displayed" : "The displayed") +
+        " widget updates within a few seconds.",
       `- If your client lists tools provided by the displayed widget (\`${app.get}\`, \`${app.set}\`), they act on it directly.`,
     );
   } else {
@@ -101,13 +105,13 @@ export function resultText(widget: string, instance: string, stateJson: string, 
 }
 
 /** Descriptions of the app-provided tools registered by the displayed view. */
-export function appToolDescriptions(widget: string, instance: string, schema: JsonSchema | undefined, backend: boolean) {
+export function appToolDescriptions(widget: string, instance: string, schema: JsonSchema | undefined, python: boolean) {
   const where = `the "${widget}" widget currently displayed to the user (instance "${instance}")`;
   return {
     get: `Read the current state of ${where}.`,
     set:
       `Change the state of ${where}. Pass only the keys to change. The widget updates immediately in ` +
-      `front of the user${backend ? " (after its Python validators run)" : ""}, and the resulting state is returned.\n\n` +
+      `front of the user${python ? " (after its Python validators run)" : ""}, and the resulting state is returned.\n\n` +
       stateSection(schema),
   };
 }

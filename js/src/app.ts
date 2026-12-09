@@ -152,6 +152,7 @@ export class AnyMcpAppRuntime {
       const state = { ...payload.state };
       putBuffers(state, payload.buffer_paths, payload.buffers);
       const backend = payload.backend !== false;
+      const python = backend && payload.python !== false;
       const model = new McpModel(state, backend ? this.#transport(payload) : null, {
         onStateChange: (s) => {
           this.#scheduleModelContext(s);
@@ -167,7 +168,7 @@ export class AnyMcpAppRuntime {
       const el = document.createElement("div");
       el.className = "anymcpapp-widget";
       this.#opts.root.replaceChildren(el);
-      this.#mounted = await MountedWidget.mount(def, model, el, { backend });
+      this.#mounted = await MountedWidget.mount(def, model, el, { backend: python });
 
       Object.assign(this.state, {
         status: "ready",
@@ -214,8 +215,8 @@ export class AnyMcpAppRuntime {
     const payload = this.#payload;
     if (!payload || this.state.status !== "ready") return [];
     const names = appToolNames(payload.widget);
-    const backend = payload.backend !== false;
-    const desc = appToolDescriptions(payload.widget, payload.instance, payload.state_schema, backend);
+    const python = payload.backend !== false && payload.python !== false;
+    const desc = appToolDescriptions(payload.widget, payload.instance, payload.state_schema, python);
     const schema = payload.state_schema ?? {};
     return [
       {

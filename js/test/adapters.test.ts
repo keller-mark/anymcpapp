@@ -29,7 +29,7 @@ async function roundtrip(url: string, fetchImpl?: typeof fetch) {
 }
 
 function expectWorking({ tools, result, resource }: Awaited<ReturnType<typeof roundtrip>>) {
-  expect(tools.map((t) => t.name)).toEqual(["counter"]);
+  expect(tools.map((t) => t.name).filter((n) => !n.startsWith("anymcpapp_"))).toEqual(["counter"]);
   expect((result.structuredContent as any)[RESULT_KEY].state).toEqual({ count: 7 });
   expect(resource.contents[0].mimeType).toBe("text/html;profile=mcp-app");
 }

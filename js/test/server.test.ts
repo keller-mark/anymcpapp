@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { RESULT_KEY } from "../src/protocol.ts";
 import { loadManifest, loadWidgetSpec, serveHttp } from "../src/server/node.ts";
 import { createAnyMcpApp, type AnyMcpAppOptions } from "../src/server/server.ts";
+import { keyValueStore, memoryStore } from "../src/server/state.ts";
 import type { WidgetDefinition } from "../src/server/widget.ts";
 
 const RUNTIME = "/* runtime */ console.log('</script>');";
@@ -47,7 +48,7 @@ async function connect(widgets: WidgetDefinition[], opts: Partial<AnyMcpAppOptio
 
 describe("frontend-only server", () => {
   it("registers a tool + UI resource per widget", async () => {
-    const { client } = await connect([counter, chart]);
+    const { client } = await connect([counter, chart], { state: false });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(["chart", "counter"]);
     const t = tools.find((t) => t.name === "counter")!;
@@ -58,7 +59,7 @@ describe("frontend-only server", () => {
   });
 
   it("echoes default-filled arguments as a frontend-only payload", async () => {
-    const { client } = await connect([counter]);
+    const { client } = await connect([counter], { state: false });
     const res: any = await client.callTool({ name: "counter", arguments: { label: "hi" } });
     expect(res.isError).toBeFalsy();
     const p = res.structuredContent[RESULT_KEY];
@@ -72,6 +73,7 @@ describe("frontend-only server", () => {
       state: { count: 0, label: "hi" },
     });
     expect(res.content[0].text).toContain(p.instance);
+    expect(p.sync_interval_ms).toBeUndefined();
   });
 
   it("merges initialState < schema defaults < arguments", async () => {
@@ -173,5 +175,108 @@ describe("CLI widget specs", () => {
       esm: { url: "https://cdn.jsdelivr.net/npm/@scope/pkg@2.0.0/dist/scatter.js" },
     });
     expect(() => loadWidgetSpec(join(dir, "missing.js"))).toThrow(/file not found/);
+  });
+});
+
+describe("server-side state (npx server)", () => {
+  async function display(client: Client, args: Record<string, unknown> = {}) {
+    const res: any = await client.callTool({ name: "counter", arguments: args });
+    return res.structuredContent[RESULT_KEY];
+  }
+  const comm = async (client: Client, args: Record<string, unknown>) =>
+    ((await client.callTool({ name: "anymcpapp_comm", arguments: args })) as any).structuredContent;
+  const update = (state: Record<string, unknown>) => ({ data: { method: "update", state, buffer_paths: [] }, buffers: [] });
+  const sync = { data: { method: "sync" }, buffers: [] };
+
+  it("is on by default: get/set tools, an app-only comm tool, and a backend payload", async () => {
+    const { client } = await connect([counter]);
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual(["anymcpapp_comm", "anymcpapp_get_state", "anymcpapp_set_state", "counter"]);
+    expect(tools.find((t) => t.name === "anymcpapp_comm")!._meta).toMatchObject({ ui: { visibility: ["app"] } });
+    const desc = tools.find((t) => t.name === "counter")!.description!;
+    expect(desc).toContain("`anymcpapp_set_state`");
+    expect(desc).not.toContain("Python");
+    const p = await display(client);
+    expect(p).toMatchObject({ backend: true, python: false, sync_interval_ms: 2000, state: { count: 0 } });
+  });
+
+  it("the model reads the user's changes and its changes reach the view on the next sync", async () => {
+    const { client } = await connect([counter]);
+    const { instance } = await display(client, { count: 4 });
+
+    expect(await comm(client, { instance, message: update({ count: 5 }) })).toEqual({ messages: [] });
+    const got: any = await client.callTool({ name: "anymcpapp_get_state", arguments: { instance } });
+    expect(got.structuredContent.state).toEqual({ count: 5 });
+
+    const set: any = await client.callTool({ name: "anymcpapp_set_state", arguments: { instance, state: { count: 6 } } });
+    expect(set.isError).toBeFalsy();
+    expect(set.structuredContent.state).toEqual({ count: 6 });
+    expect(await comm(client, { instance, message: sync })).toEqual({ messages: [update({ count: 6 })] });
+    expect(await comm(client, { instance, message: sync })).toEqual({ messages: [] }); // delivered once
+  });
+
+  it("a view update sent after the model's change wins for the keys it sets", async () => {
+    const { client } = await connect([counter]);
+    const { instance } = await display(client);
+    await client.callTool({ name: "anymcpapp_set_state", arguments: { instance, state: { count: 6, label: "m" } } });
+    expect(await comm(client, { instance, message: update({ count: 7 }) })).toEqual({ messages: [update({ label: "m" })] });
+    const got: any = await client.callTool({ name: "anymcpapp_get_state", arguments: { instance } });
+    expect(got.structuredContent.state).toEqual({ count: 7, label: "m" });
+  });
+
+  it("validates the model's changes against the schema", async () => {
+    const { client } = await connect([counter]);
+    const { instance } = await display(client);
+    const call = (state: unknown) => client.callTool({ name: "anymcpapp_set_state", arguments: { instance, state } }) as any;
+    expect((await call({ count: "six" })).content[0].text).toContain('"count" must be integer');
+    expect((await call({ nope: 1 })).content[0].text).toContain('unknown key "nope"');
+    expect((await call({})).isError).toBe(true);
+    const missing: any = await client.callTool({ name: "anymcpapp_set_state", arguments: { instance: "x", state: { count: 1 } } });
+    expect(missing.isError).toBe(true);
+    expect(missing.content[0].text).toContain("unknown widget instance");
+  });
+
+  it("restores an instance it doesn't know from the view's snapshot (another serverless instance)", async () => {
+    const { client } = await connect([counter]);
+    expect(await comm(client, { instance: "lost", message: sync })).toEqual({ messages: [], unknown_instance: true });
+    const restore = { widget: "counter", state: { count: 3 }, buffer_paths: [], buffers: [] };
+    expect(await comm(client, { instance: "lost", message: sync, restore })).toEqual({ messages: [] });
+    const got: any = await client.callTool({ name: "anymcpapp_get_state", arguments: { instance: "lost" } });
+    expect(got.structuredContent.state).toEqual({ count: 3 });
+  });
+
+  it("keeps binary values, shown to the model as <binary>", async () => {
+    const { client } = await connect([counter]);
+    const { instance } = await display(client);
+    const msg = { data: { method: "update", state: { blob: {} }, buffer_paths: [["blob", "data"]] }, buffers: ["AQID"] };
+    await comm(client, { instance, message: msg });
+    const got: any = await client.callTool({ name: "anymcpapp_get_state", arguments: { instance } });
+    expect(got.structuredContent.state).toEqual({ count: 0, blob: { data: "<binary>" } });
+  });
+
+  it("shares state between app instances through a key-value store", async () => {
+    const kv = new Map<string, string>();
+    const store = keyValueStore({ get: async (k) => kv.get(k), put: async (k, v) => void kv.set(k, v) });
+    const a = await connect([counter], { state: store });
+    const b = await connect([counter], { state: store });
+    const { instance } = await display(a.client);
+    await b.client.callTool({ name: "anymcpapp_set_state", arguments: { instance, state: { count: 9 } } });
+    expect(await comm(a.client, { instance, message: sync })).toEqual({ messages: [update({ count: 9 })] });
+    expect([...kv.keys()]).toEqual([`anymcpapp:${instance}`]);
+  });
+
+  it("memoryStore evicts the least recently used instance", async () => {
+    const store = memoryStore({ maxInstances: 2 });
+    const rec = (n: number) => ({ widget: "w", state: { state: { n }, buffer_paths: [], buffers: [] }, pending: null });
+    await store.set("a", rec(1));
+    await store.set("b", rec(2));
+    await store.get("a");
+    await store.set("c", rec(3));
+    expect(await store.get("b")).toBeUndefined();
+    expect((await store.get("a"))!.state.state).toEqual({ n: 1 });
+  });
+
+  it("rejects widget names that clash with the state tools", () => {
+    expect(() => createAnyMcpApp([{ ...counter, name: "anymcpapp_get_state" }], { runtimeJs: "" })).toThrow(/reserved/);
   });
 });

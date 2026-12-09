@@ -1,15 +1,31 @@
 /**
- * The stateless, frontend-only anymcpapp MCP server.
+ * The npx anymcpapp MCP server (no Python; runs anywhere: `npx anymcpapp` over stdio or HTTP, or a
+ * serverless function).
  *
  * Each widget becomes a tool (`<name>`) plus a UI resource (`ui://anymcpapp/<name>.html`). The
- * tool only echoes its (schema-validated, default-filled) arguments back as the widget's initial
- * state, so the server keeps no state and can run anywhere: `npx anymcpapp` (stdio or HTTP) or
- * a serverless function. Widgets that need Python (validators, observers, commands) use the
- * Python server instead.
+ * tool echoes its (schema-validated, default-filled) arguments back as the widget's initial state.
+ *
+ * By default the server also keeps each displayed widget's state in a `StateStore` (in memory
+ * unless given another), so the model can read and change a displayed widget on any host with
+ * `anymcpapp_get_state` / `anymcpapp_set_state`, the same tools as the Python server. The view
+ * reports its changes over `anymcpapp_comm` and polls it for the model's. `state: false` makes the
+ * server stateless (frontend-only). Widgets that need Python (validators, observers, commands) use
+ * the Python server.
  */
 import { fromJsonSchema, McpServer, createMcpHandler, type CallToolResult } from "@modelcontextprotocol/server";
-import { PROTOCOL_VERSION, RESULT_KEY, type Source, type WidgetPayload } from "../protocol.ts";
-import { resultText, toolDescriptionSuffix } from "../describe.ts";
+import {
+  COMM_TOOL,
+  PROTOCOL_VERSION,
+  RESULT_KEY,
+  type CommData,
+  type CommMessage,
+  type CommToolArgs,
+  type CommToolResult,
+  type Source,
+  type WidgetPayload,
+} from "../protocol.ts";
+import { GET_STATE_TOOL, SET_STATE_TOOL, resultText, toolDescriptionSuffix, validatePatch } from "../describe.ts";
+import { decodeState, describeEncoded, encodeState, memoryStore, type InstanceRecord, type StateStore } from "./state.ts";
 import {
   ANY_OBJECT_SCHEMA,
   DEFAULT_CDNS,
@@ -42,6 +58,29 @@ export interface AnyMcpAppOptions {
    * `["localhost", "127.0.0.1", "my-tunnel.example"]`. Omit to allow any host.
    */
   allowedHosts?: string[];
+  /**
+   * Where displayed widgets' state is kept, so the model can read and change it with
+   * `anymcpapp_get_state` / `anymcpapp_set_state`. Default: `memoryStore()` (in-process). On
+   * serverless platforms that run many instances, pass a shared store (`keyValueStore(...)`).
+   * `false`: stateless and frontend-only (the model can only change a displayed widget through
+   * app-provided tools, on hosts that support them).
+   */
+  state?: StateStore | false;
+  /** How often the view polls for the model's changes (ms), backing off when idle. 0: never. Default 2000. */
+  syncIntervalMs?: number;
+}
+
+export const SYNC_INTERVAL_MS = 2000;
+const RESERVED_NAMES = new Set([COMM_TOOL, GET_STATE_TOOL, SET_STATE_TOOL]);
+
+type ToolResult = CallToolResult;
+
+function errorResult(text: string): ToolResult {
+  return { isError: true, content: [{ type: "text", text }] };
+}
+
+function truncate(text: string, limit = 4000): string {
+  return text.length > limit ? `${text.slice(0, limit)}… (truncated)` : text;
 }
 
 const HTML = (title: string, runtime: string) => `<!DOCTYPE html>
@@ -99,11 +138,27 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
   const publicUrl = options.publicUrl?.replace(/\/+$/, "");
   const cdns = options.cdnDomains ?? DEFAULT_CDNS;
   const assets = new Map<string, { type: string; text: string }>();
-  const names = new Set<string>();
+  const store = options.state === false ? null : (options.state ?? memoryStore());
+  const syncIntervalMs = options.syncIntervalMs ?? SYNC_INTERVAL_MS;
+  const byName = new Map<string, WidgetDefinition>();
   for (const w of widgets) {
     validateDefinition(w);
-    if (names.has(w.name)) throw new Error(`duplicate widget name ${w.name}`);
-    names.add(w.name);
+    if (byName.has(w.name)) throw new Error(`duplicate widget name ${w.name}`);
+    if (store && RESERVED_NAMES.has(w.name)) throw new Error(`widget name ${w.name} is reserved`);
+    byName.set(w.name, w);
+  }
+
+  // Serialize operations on one instance within this process (comm round trips and the model's
+  // set_state interleave at every await otherwise). Across processes the store is last-writer-wins.
+  const locks = new Map<string, Promise<unknown>>();
+  function locked<T>(instance: string, fn: () => Promise<T>): Promise<T> {
+    const run = (locks.get(instance) ?? Promise.resolve()).then(fn);
+    const tail = run.catch(() => {});
+    locks.set(instance, tail);
+    void tail.then(() => {
+      if (locks.get(instance) === tail) locks.delete(instance);
+    });
+    return run;
   }
 
   const cspCache = new Map<string, ReturnType<AnyMcpApp["csp"]>>();
@@ -150,6 +205,8 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
   async function render(w: WidgetDefinition, args: Record<string, unknown>): Promise<CallToolResult> {
     const state = { ...structuredClone(w.initialState ?? {}), ...schemaDefaults(w.inputSchema), ...args };
     const instance = crypto.randomUUID().replaceAll("-", "");
+    const backend = store !== null;
+    if (store) await store.set(instance, { widget: w.name, state: encodeState(state), pending: null });
     const payload: WidgetPayload = {
       version: PROTOCOL_VERSION,
       widget: w.name,
@@ -160,24 +217,156 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
       buffer_paths: [],
       buffers: [],
       model_context: w.modelContext !== false,
-      backend: false,
+      backend,
       state_schema: w.inputSchema ?? ANY_OBJECT_SCHEMA,
     };
-    let summary = JSON.stringify(state);
-    if (summary.length > 4000) summary = `${summary.slice(0, 4000)}… (truncated)`;
+    if (backend) Object.assign(payload, { python: false, sync_interval_ms: syncIntervalMs });
+    const summary = truncate(JSON.stringify(state));
     return {
-      content: [{ type: "text", text: resultText(w.name, instance, summary, false) }],
+      content: [{ type: "text", text: resultText(w.name, instance, summary, backend) }],
       structuredContent: { [RESULT_KEY]: payload },
     };
   }
 
+  function updateMessage(patch: Record<string, unknown>): CommMessage {
+    const { state, buffer_paths, buffers } = encodeState(patch);
+    return { data: { method: "update", state, buffer_paths }, buffers };
+  }
+
+  /** `anymcpapp_comm`: the view's changes in, the model's pending changes out (Python server semantics). */
+  function handleComm(store: StateStore, { instance, message, restore }: CommToolArgs): Promise<ToolResult> {
+    return locked(instance, async () => {
+      let rec: InstanceRecord | null | undefined = await store.get(instance);
+      let dirty = false;
+      if (!rec && restore) {
+        // This process doesn't know the instance (restart, another serverless instance, eviction):
+        // recreate it from the view's snapshot, which already includes this message's values.
+        if (!byName.has(restore.widget)) return errorResult(`cannot restore unknown widget ${JSON.stringify(restore.widget)}`);
+        const { widget, state, buffer_paths, buffers } = restore;
+        rec = { widget, state: { state: state ?? {}, buffer_paths: buffer_paths ?? [], buffers: buffers ?? [] }, pending: null };
+        dirty = true;
+      }
+      if (!rec) return { content: [], structuredContent: { messages: [], unknown_instance: true } satisfies CommToolResult };
+
+      const data = (message?.data ?? {}) as CommData;
+      if (!["update", "custom", "sync"].includes(data.method)) return errorResult(`unsupported comm method ${JSON.stringify(data.method)}`);
+      const pending = decodeState(rec.pending);
+      if (data.method === "update") {
+        const update = decodeState({ state: data.state ?? {}, buffer_paths: data.buffer_paths ?? [], buffers: message.buffers ?? [] });
+        rec.state = encodeState({ ...decodeState(rec.state), ...update });
+        for (const k of Object.keys(update)) delete pending[k]; // the view's value is newer than the model's
+        dirty = true;
+      }
+      // "custom" (model.send): nothing runs server-side here, so there is no reply.
+      const messages = Object.keys(pending).length ? [updateMessage(pending)] : [];
+      if (rec.pending) {
+        rec.pending = null;
+        dirty = true;
+      }
+      if (dirty) await store.set(instance, rec);
+      return { content: [], structuredContent: { messages } satisfies CommToolResult };
+    });
+  }
+
+  function unknownInstance(instance: string): ToolResult {
+    return errorResult(
+      `unknown widget instance ${JSON.stringify(instance)} (it may have expired; it comes back when the user ` +
+        "interacts with the widget, or display a new one)",
+    );
+  }
+
+  function stateResult(rec: InstanceRecord, instance: string): ToolResult {
+    const state = describeEncoded(rec.state);
+    return {
+      content: [{ type: "text", text: truncate(JSON.stringify({ widget: rec.widget, instance, state }), 8000) }],
+      structuredContent: { widget: rec.widget, instance, state },
+    };
+  }
+
+  async function getState(store: StateStore, instance: string): Promise<ToolResult> {
+    const rec = await store.get(instance);
+    return rec ? stateResult(rec, instance) : unknownInstance(instance);
+  }
+
+  function setState(store: StateStore, instance: string, patch: Record<string, unknown>): Promise<ToolResult> {
+    return locked(instance, async () => {
+      const rec = await store.get(instance);
+      if (!rec) return unknownInstance(instance);
+      const w = byName.get(rec.widget);
+      if (!w) return errorResult(`widget ${JSON.stringify(rec.widget)} is not served here`);
+      const errors = patch && Object.keys(patch).length ? validatePatch(patch, w.inputSchema) : ["pass at least one state key to change"];
+      if (errors.length) return errorResult(`Not changed: ${errors.join("; ")}.`);
+      rec.state = encodeState({ ...decodeState(rec.state), ...patch });
+      rec.pending = encodeState({ ...decodeState(rec.pending), ...patch });
+      await store.set(instance, rec);
+      return stateResult(rec, instance);
+    });
+  }
+
+  function registerStateTools(server: McpServer, store: StateStore): void {
+    server.registerTool(
+      COMM_TOOL,
+      {
+        description: "(Called by the widget view, not the model.) Deliver a widget comm message.",
+        inputSchema: fromJsonSchema<CommToolArgs>({
+          type: "object",
+          properties: { instance: { type: "string" }, message: { type: "object" }, restore: { type: "object" } },
+          required: ["instance", "message"],
+        } as any),
+        _meta: { ui: { visibility: ["app"] } },
+      },
+      async (args: CommToolArgs) => handleComm(store, args),
+    );
+    server.registerTool(
+      GET_STATE_TOOL,
+      {
+        description:
+          "Read the current state of a widget displayed to the user, including the user's changes. " +
+          "`instance` is the id from the widget tool's result. Each widget tool's description lists its state keys.",
+        inputSchema: fromJsonSchema<{ instance: string }>({
+          type: "object",
+          properties: { instance: { type: "string", description: "Instance id from the widget tool's result" } },
+          required: ["instance"],
+        } as any),
+        annotations: { readOnlyHint: true },
+      },
+      async ({ instance }: { instance: string }) => getState(store, instance),
+    );
+    server.registerTool(
+      SET_STATE_TOOL,
+      {
+        description:
+          "Change the state of a widget displayed to the user. `instance` is the id from the widget tool's " +
+          "result. `state` holds only the keys to change (each widget tool's description lists its keys and " +
+          "types). The displayed widget updates within a few seconds, and the resulting state is returned.",
+        inputSchema: fromJsonSchema<{ instance: string; state: Record<string, unknown> }>({
+          type: "object",
+          properties: {
+            instance: { type: "string", description: "Instance id from the widget tool's result" },
+            state: { type: "object", description: "The keys to change and their new values", additionalProperties: true },
+          },
+          required: ["instance", "state"],
+        } as any),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      },
+      async ({ instance, state }: { instance: string; state: Record<string, unknown> }) => setState(store, instance, state),
+    );
+  }
+
   function createServer(): McpServer {
     const server = new McpServer({ name: options.name ?? "anymcpapp", version: VERSION });
+    if (store) registerStateTools(server, store);
     for (const w of widgets) {
       const uri = `ui://anymcpapp/${w.name}.html`;
       const description =
         `${w.description ?? `Display the ${w.name} widget.`}\n\n` +
-        toolDescriptionSuffix({ widget: w.name, schema: w.inputSchema, backend: false, modelContext: w.modelContext !== false });
+        toolDescriptionSuffix({
+          widget: w.name,
+          schema: w.inputSchema,
+          backend: store !== null,
+          python: false,
+          modelContext: w.modelContext !== false,
+        });
       server.registerTool(
         w.name,
         {

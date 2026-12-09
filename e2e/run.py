@@ -280,8 +280,9 @@ async def python_scenarios(page_factory, host, session, key, profile, delivery):
     return state["loadMethod"]
 
 
-async def npx_scenarios(page_factory, host, session, key, profile, delivery):
-    """Frontend-only npx server with an exported anywidget: state stays in the view, no server calls."""
+async def npx_scenarios(page_factory, host, session, key, profile, delivery, stateless=False):
+    """npx server with an exported anywidget. Default: the server mirrors the view's state and the model
+    changes it with anymcpapp_set_state (the view syncs). Stateless: state stays in the view, no server calls."""
     page = await page_factory()
     state, _ = await run_scenario(page, host, session, f"{key}-k", "clicker", {"count": 3, "label": "taps"}, profile)
     expected = EXPECTED_LOAD[(profile, delivery)]
@@ -293,6 +294,15 @@ async def npx_scenarios(page_factory, host, session, key, profile, delivery):
     await asyncio.sleep(1.0)  # model-context debounce
     ctx = await page.evaluate("() => window.__host.modelContext")
     assert ctx and ctx[-1]["structuredContent"]["state"] == {"count": 5, "label": "taps"}, ctx
+    if not stateless:
+        # The server saw the clicks; the model changes the displayed widget server-side and the view syncs.
+        got = json.loads((await session.call_tool("anymcpapp_get_state", {"instance": state["instance"]})).content[0].text)
+        assert got["state"] == {"count": 5, "label": "taps"}, got
+        res = await session.call_tool("anymcpapp_set_state", {"instance": state["instance"], "state": {"count": 6}})
+        assert not res.isError, res.content
+        await poll(page, "/view", "() => document.body.textContent.includes('taps: 6')")
+        bad = await session.call_tool("anymcpapp_set_state", {"instance": state["instance"], "state": {"count": "six"}})
+        assert bad.isError and '"count" must be integer' in bad.content[0].text, bad.content
     # App-provided tools: the model reads and changes the live, frontend-only widget.
     await check_app_tools(page, "clicker", {"count": 42, "label": "set by model"}, {"count": 42, "label": "set by model"})
     await poll(page, "/view", "() => document.body.textContent.includes('set by model: 42')")
@@ -302,7 +312,13 @@ async def npx_scenarios(page_factory, host, session, key, profile, delivery):
     bad = await page.evaluate("() => window.__host.callApp('tools/call', {name: 'clicker_set_state', arguments: {count: 'many'}})")
     assert bad.get("isError") and '"count" must be integer' in bad["content"][0]["text"], bad
     calls = await page.evaluate("() => window.__host.toolCalls")
-    assert calls == [], f"frontend-only view called server tools: {calls}"
+    if stateless:
+        assert calls == [], f"frontend-only view called server tools: {calls}"
+    else:
+        assert calls and set(calls) == {"anymcpapp_comm"}, calls
+        # The app tool's change reached the server too.
+        got = json.loads((await session.call_tool("anymcpapp_get_state", {"instance": state["instance"]})).content[0].text)
+        assert got["state"] == {"count": 42, "label": "set by model"}, got
     await page.close()
     return state["loadMethod"]
 
@@ -351,6 +367,11 @@ SERVERS = {
          "examples/exported/clicker.widget.json"],
         npx_scenarios,
     ),
+    "npx-stateless": (
+        [os.environ.get("NODE", "node"), str(ROOT / "js/dist/cli.js"), "--http", "--stateless", "--host", "127.0.0.1",
+         "--port", str(SERVER_PORT), "examples/exported/clicker.widget.json"],
+        functools.partial(npx_scenarios, stateless=True),
+    ),
     "static": (
         [os.environ.get("NODE", "node"), str(ROOT / "js/dist/cli.js"), "--http", "--host", "127.0.0.1", "--port", str(SERVER_PORT),
          f"{STATIC}/widgets.json"],
@@ -361,7 +382,7 @@ SERVERS = {
 
 async def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--servers", default="npx,static,python")
+    ap.add_argument("--servers", default="npx,npx-stateless,static,python")
     ap.add_argument("--browsers", default="chromium,firefox,webkit")
     ap.add_argument("--profiles", default="claude,spec")
     ap.add_argument("--delivery", default="inline,url")
@@ -406,7 +427,7 @@ async def main():
                         for bname in args.browsers.split(","):
                             browser = await getattr(pw, bname).launch(headless=not args.headed)
                             for profile in args.profiles.split(","):
-                                label = f"{server_kind:6} {bname:8} {profile:6} {delivery:6}"
+                                label = f"{server_kind:13} {bname:8} {profile:6} {delivery:6}"
                                 try:
                                     method = await scenarios(browser.new_page, host, session, f"{server_kind}-{bname}-{profile}-{delivery}", profile, delivery)
                                     rows.append((label, f"ok (loaded via {method})"))

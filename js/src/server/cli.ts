@@ -1,7 +1,7 @@
 /**
  * npx anymcpapp [options] <widget...>
  *
- * Serves AFM (anywidget front-end module) widgets as MCP Apps, frontend-only and stateless.
+ * Serves AFM (anywidget front-end module) widgets as MCP Apps.
  */
 import { parseArgs } from "node:util";
 import { createAnyMcpApp, VERSION } from "./server.ts";
@@ -13,9 +13,11 @@ const USAGE = `Usage: anymcpapp [options] <widget...>
        anymcpapp static [--out <dir>] [--base-url <url>] <widget...>
        anymcpapp bundle [--out <file>] <widget...>
 
-Serve anywidget front-end modules (AFM) as MCP Apps. Frontend-only and stateless:
-widget state lives in the view. For widgets that need Python (validators, observers,
-@anywidget.experimental.command), use the Python server: uvx anymcpapp <module:Class>.
+Serve anywidget front-end modules (AFM) as MCP Apps. The server keeps each displayed
+widget's state in memory, so the model can read and change it on any host
+(anymcpapp_get_state / anymcpapp_set_state); --stateless turns that off. For widgets that
+need Python (validators, observers, @anywidget.experimental.command), use the Python
+server: uvx anymcpapp <module:Class>.
 
 Widgets:
   counter.widget.json            manifest (name, description, esm, css, inputSchema, csp)
@@ -36,6 +38,9 @@ Options:
   --port <port>          HTTP port (default 3001)
   --public-url <url>     URL browsers use to reach this server (serves widget assets by URL)
   --name <name>          server name (default "anymcpapp")
+  --stateless            keep no widget state on the server (frontend-only: the model can
+                         change a displayed widget only on hosts with app-provided tools)
+  --sync-interval <ms>   how often views poll for the model's changes (default 2000; 0: never)
   --out <path>           static: output directory (default site);
                          bundle: output file (default widgets.generated.js)
   --base-url <url>       static: where the files will be served (for the printed config)
@@ -63,6 +68,8 @@ async function main() {
       port: { type: "string", default: process.env.PORT ?? "3001" },
       "public-url": { type: "string", default: process.env.PUBLIC_URL },
       name: { type: "string" },
+      stateless: { type: "boolean", default: false },
+      "sync-interval": { type: "string" },
       out: { type: "string" },
       force: { type: "boolean", default: false },
       "base-url": { type: "string" },
@@ -105,6 +112,8 @@ async function main() {
     name: values.name ?? "anymcpapp",
     publicUrl,
     allowedHosts: values.host === "0.0.0.0" ? undefined : allowedHosts,
+    state: values.stateless ? false : undefined,
+    syncIntervalMs: values["sync-interval"] === undefined ? undefined : Number(values["sync-interval"]),
   });
 
   if (values.http) {

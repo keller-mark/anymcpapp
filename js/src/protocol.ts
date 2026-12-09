@@ -42,6 +42,12 @@ export interface WidgetPayload extends EncodedBuffers {
    */
   backend?: boolean;
   /**
+   * Whether the backend runs the widget's Python code (validators, observers, commands). The npx
+   * server's backend only stores state (`false`): `model.send()` reaches it but nothing answers,
+   * and `experimental.invoke()` is unavailable. Omitted: same as `backend`.
+   */
+  python?: boolean;
+  /**
    * JSON Schema (type "object") of the state the model may read and set: the view uses it for its
    * app-provided `<widget>_get_state` / `<widget>_set_state` tools. Omitted: any keys.
    */
