@@ -9,3 +9,4 @@ python/dist/
 *.mcpb
 .DS_Store
 examples/dist/
+DESIGN.md
