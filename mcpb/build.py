@@ -55,6 +55,16 @@ def is_class_ref(spec: str) -> bool:
     return bool(CLASS_REF.fullmatch(spec)) and not spec.startswith("npm:")
 
 
+# A --with requirement that names a path on this machine: `.`, `./pkg`, `/abs/pkg`, `C:\pkg`,
+# `~/pkg`, `pkg @ file:///...`, or `-e ...`. It won't exist on the user's machine.
+LOCAL_REQ = re.compile(r"^\s*(-e\b|\.{1,2}($|[/\\])|[/~]|[A-Za-z]:[/\\]|file:)|@\s*file:")
+
+
+def non_portable(requirements: list[str]) -> list[str]:
+    """The --with requirements that point at local files (PyPI names, versions and URLs are fine)."""
+    return [r for r in requirements if LOCAL_REQ.search(r)]
+
+
 def default_author() -> str:
     try:
         name = subprocess.run(["git", "config", "user.name"], capture_output=True, text=True, timeout=5).stdout.strip()
@@ -194,6 +204,13 @@ def build_python(specs: list[str], stage: Path, name: str, args: argparse.Namesp
         write(server, widget_files(widgets))  # server/widgets/<name>.widget.json (+ .js/.css)
         local.append("widgets")
 
+    for req in non_portable(args.with_):
+        print(
+            f"warning: --with {req!r} is a local path: it isn't in the bundle, so installing the bundle will fail. "
+            "Publish the package to PyPI (or a git host) and use its name or a `pkg @ git+https://...` URL, "
+            "or bundle the code with --include.",
+            file=sys.stderr,
+        )
     deps = tomllib.loads((ROOT / "python" / "pyproject.toml").read_text())["project"]["dependencies"]
     write(stage, render("python", {
         "name": name,

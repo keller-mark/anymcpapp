@@ -102,6 +102,13 @@ def test_node_bundle(specs, tmp_path):
     assert 'counter(backend=false, state={"count":2})' in result  # stateless by default (DESIGN §17)
 
 
+def test_non_portable_with():
+    local = [".", "./pkg", "../pkg", "/abs/pkg", "~/pkg", "C:\\pkg", "-e ./pkg", "pkg @ file:///abs/pkg", "file:///x"]
+    portable = ["numpy", "numpy>=2", "my-pkg==1.2.3", "pkg @ git+https://github.com/me/pkg@v1",
+                "pkg @ https://example.org/pkg-1.0-py3-none-any.whl", "pkg[extra]~=1.0"]
+    assert b.non_portable(local + portable) == local
+
+
 def test_node_rejects_python_classes(specs):
     with pytest.raises(ValueError, match="export it first"):
         b.build("node", [f"{specs}/my_widgets.py:Plot"], args(out="/dev/null"))

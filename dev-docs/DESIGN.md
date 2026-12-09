@@ -734,3 +734,26 @@ again:
   - Browser e2e 42/42: `npx` is stateless, and the new `npx-state` kind runs with `--state`.
   - stdio check, both ways: default 1 tool with `backend=false`; `--state` 4 tools.
   - Scaffold and `.mcpb` tests: 15 passed.
+
+## 18. Portability of `.mcpb` bundles (2026-12-09, issue #6)
+
+Question: does a `.mcpb` built on one machine work for other users? Yes, by construction. The
+answer and the rules for authors are in USAGE "Portable `.mcpb` bundles".
+
+- Nothing machine-specific goes into a bundle:
+  - The manifest's `mcp_config` uses `${__dirname}`.
+  - `node`: esbuild inlines the `js/dist` imports, which the entry references by absolute path, so
+    no path survives. The server is pure JS, so the bundle lists all three platforms.
+  - `python`: `main.py` resolves bundled specs relative to its own directory. uv resolves
+    `pyproject.toml` on the user's machine, so wheels match their platform.
+- What can still break portability is what authors point at: local paths in `--with`, files a
+  script reads outside the bundle, and ESM with relative/bare imports (already broken anywhere,
+  since local ESM loads from a `blob:` URL). Remote sources (URLs, `npm:`, CDN imports, PyPI
+  deps) are fetched by each user, so we advise pinning versions.
+- `build.py` now warns (doesn't fail) when a `--with` requirement is a local path (`.`, `./x`,
+  `/x`, `~/x`, `C:\x`, `-e ...`, `file:` URLs). A relative path would resolve against the
+  unpacked bundle, and an absolute one exists only on the builder's machine. It's a warning
+  because the builder may be testing a bundle for their own machine.
+- **Verified:** `mcpb/test_build.py::test_non_portable_with` (local vs PyPI/git/https
+  requirements). Built a python bundle with `--with ./mypkg` by hand: the warning is printed and
+  the bundle is still written. All 4 `mcpb` tests pass (Node 24).

@@ -82,7 +82,8 @@ uv run mcpb/build.py node counter.widget.json                           # manife
 ```
 
 This writes `anymcpapp-<widget>.mcpb`. Options: `--out FILE`, `--name`, `--display-name`,
-`--description`, `--author`, `--version`, `--icon icon.png`. Local sources are inlined; URLs stay URLs.
+`--description`, `--author`, `--version`, `--icon icon.png`. Local sources are inlined; URLs stay URLs. To share the file with
+other people, see [Portable `.mcpb` bundles](#portable-mcpb-bundles).
 
 </details>
 
@@ -144,6 +145,7 @@ uv run mcpb/build.py python counter.widget.json
 - `--include PATH` bundles extra files or directories next to the script, such as modules it imports.
 - `uv`-type bundles are experimental in MCPB (manifest 0.4), so check that your Claude Desktop
   version installs them.
+- To share the file with other people, see [Portable `.mcpb` bundles](#portable-mcpb-bundles).
 
 </details>
 
@@ -341,6 +343,53 @@ Things to decide:
   to pick up state the model changed. Turn this off with `AnyMcpApp(sync_interval_ms=0)`.
 
 </details>
+
+### Portable `.mcpb` bundles
+
+**Yes, a `.mcpb` is portable.** One file works for any user, on macOS, Windows and Linux, as long as
+everything it needs is either inside the bundle or published online. `mcpb/build.py` copies local
+files in and writes no paths from your machine into it: the manifest uses `${__dirname}`, and the
+servers find their files relative to themselves.
+
+What each kind contains and what it fetches:
+
+| | In the bundle | Fetched when installed | Fetched when a widget is shown |
+|---|---|---|---|
+| `node` | The server (pure JS, one file) and every local ESM/CSS file, inlined | nothing (Claude Desktop's built-in Node.js runs it) | URL and `npm:` sources, and any `https://` imports inside the ESM |
+| `python` | anymcpapp, local ESM/CSS, `script.py:Class` scripts, `--include` files | Python and the `pyproject.toml` dependencies (anymcpapp's plus `--with`), by uv for the user's platform | same as `node` |
+
+So a bundle breaks on someone else's machine only if it points at something that exists only on
+yours. To define a portable bundle:
+
+- **Make widget ESM self-contained, or import from a CDN.** Local ESM is loaded from a `blob:` URL,
+  so its relative imports (`./helpers.js`) and bare imports (`d3`) don't resolve, in a bundle or
+  anywhere else. Pre-bundle the module into one file (`esbuild widget.js --bundle --format=esm`),
+  or import absolute URLs (`import * as d3 from "https://esm.sh/d3@7"`). esm.sh, jsDelivr and unpkg
+  are allowed by default. Other origins that local ESM imports from are added to the CSP
+  automatically. Declare anything else in the manifest's `csp`, such as origins imported by
+  URL-hosted ESM or targets of `fetch`.
+- **Reference published code, not local paths.** Use `npm:pkg@1.2.3/dist/widget.js`, a CDN URL, or
+  your own hosted URL instead of a file only you have. For `--with`, use a PyPI name
+  (`--with numpy`) or a URL (`--with "my-pkg @ git+https://github.com/you/my-pkg@v1.0"`), never
+  `./my-pkg`, `-e ...` or `file://...`: `build.py` warns about these, since they aren't in the
+  bundle. A `package.module:Class` widget needs its package on PyPI or a git host, added with
+  `--with`; otherwise reference the script as `script.py:Class` so it's copied in.
+- **Bundle what scripts read.** Add the modules and data files a `script.py:Class` uses with
+  `--include` (they're placed next to the script), and open data relative to the script
+  (`Path(__file__).parent / "data.csv"`), not by absolute path or relative to the working
+  directory.
+- **Pin versions** (`npm:pkg@1.2.3/...`, `esm.sh/d3@7.9.0`, `--with numpy==2.1.3`). URL sources
+  and dependencies are fetched by each user, not frozen into the bundle, so unpinned ones can
+  change after you build it. To freeze a remote widget's code, download it and build from the
+  local file instead, which inlines it.
+- **Python dependencies must install on every platform.** uv picks wheels for the user's OS when
+  the bundle is installed, so compiled packages work if they publish wheels for it (most popular
+  ones do).
+
+Users need a network connection to install a `python` bundle and to show widgets whose code comes
+from URLs. A `node` bundle built only from local files works offline. To check a bundle,
+unzip it in an empty directory on another machine, or in a clean directory on yours, and run the
+`mcp_config` command from `manifest.json` with `${__dirname}` replaced by that directory.
 
 ### Starting points
 
