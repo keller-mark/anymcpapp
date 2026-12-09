@@ -99,7 +99,7 @@ def test_node_bundle(specs, tmp_path):
     clean = tmp_path / "clean"
     clean.mkdir()
     result = check_stdio(clean, NODE, str(unpacked / "server" / "index.mjs"))
-    assert 'counter(backend=false, state={"count":2})' in result
+    assert 'counter(backend=false, state={"count":2})' in result  # stateless by default (DESIGN §17)
 
 
 def test_node_rejects_python_classes(specs):

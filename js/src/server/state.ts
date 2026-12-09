@@ -23,10 +23,14 @@ export interface InstanceRecord {
   pending: EncodedState | null;
 }
 
-/** Where the npx server keeps widget instances. Methods may be sync or async. */
+/**
+ * Where the npx server keeps widget instances. Methods may be sync or async. Keys are
+ * `<scope hash>:<instance id>`: the server scopes every record to the connection or user that
+ * displayed it, so one store can safely serve everyone.
+ */
 export interface StateStore {
-  get(instance: string): Promise<InstanceRecord | undefined | null> | InstanceRecord | undefined | null;
-  set(instance: string, record: InstanceRecord): Promise<void> | void;
+  get(key: string): Promise<InstanceRecord | undefined | null> | InstanceRecord | undefined | null;
+  set(key: string, record: InstanceRecord): Promise<void> | void;
 }
 
 /**

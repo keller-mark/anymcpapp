@@ -280,9 +280,10 @@ async def python_scenarios(page_factory, host, session, key, profile, delivery):
     return state["loadMethod"]
 
 
-async def npx_scenarios(page_factory, host, session, key, profile, delivery, stateless=False):
-    """npx server with an exported anywidget. Default: the server mirrors the view's state and the model
-    changes it with anymcpapp_set_state (the view syncs). Stateless: state stays in the view, no server calls."""
+async def npx_scenarios(page_factory, host, session, key, profile, delivery, stateless=True):
+    """npx server with an exported anywidget. Default (stateless): state stays in the view, no server calls.
+    With --state: the server mirrors the view's state and the model changes it with anymcpapp_set_state
+    (the view syncs)."""
     page = await page_factory()
     state, _ = await run_scenario(page, host, session, f"{key}-k", "clicker", {"count": 3, "label": "taps"}, profile)
     expected = EXPECTED_LOAD[(profile, delivery)]
@@ -367,10 +368,10 @@ SERVERS = {
          "examples/exported/clicker.widget.json"],
         npx_scenarios,
     ),
-    "npx-stateless": (
-        [os.environ.get("NODE", "node"), str(ROOT / "js/dist/cli.js"), "--http", "--stateless", "--host", "127.0.0.1",
+    "npx-state": (
+        [os.environ.get("NODE", "node"), str(ROOT / "js/dist/cli.js"), "--http", "--state", "--host", "127.0.0.1",
          "--port", str(SERVER_PORT), "examples/exported/clicker.widget.json"],
-        functools.partial(npx_scenarios, stateless=True),
+        functools.partial(npx_scenarios, stateless=False),
     ),
     "static": (
         [os.environ.get("NODE", "node"), str(ROOT / "js/dist/cli.js"), "--http", "--host", "127.0.0.1", "--port", str(SERVER_PORT),
@@ -382,7 +383,7 @@ SERVERS = {
 
 async def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--servers", default="npx,npx-stateless,static,python")
+    ap.add_argument("--servers", default="npx,npx-state,static,python")
     ap.add_argument("--browsers", default="chromium,firefox,webkit")
     ap.add_argument("--profiles", default="claude,spec")
     ap.add_argument("--delivery", default="inline,url")

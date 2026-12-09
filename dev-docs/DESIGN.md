@@ -627,3 +627,110 @@ pattern: a uv script, Jinja templates for the code files (`mcpb/templates/{node,
   installed version supports manifest 0.4 `uv` bundles. Bundles are unsigned (`mcpb sign` can sign
   them).
 
+
+## 15. Server-side state for the npx server (stdio and serverless) (2026-12-09)
+
+Observed in Claude.ai: the model was asked to change a displayed frontend-only counter and called
+the widget tool again, which showed a second copy. Its tool description told it to use
+`counter_set_state` "if your client lists it", otherwise re-call the widget. Claude's host
+capabilities say nothing about app-provided tools, and the model evidently did not see them. So
+the model knew how to change state; it had no tool that changed the displayed widget.
+
+The npx server now keeps state too, using the protocol the Python server already uses, so the
+view runtime needed almost no changes:
+
+- `createAnyMcpApp(widgets, { state })`: a `StateStore` (`js/src/server/state.ts`). Default
+  `memoryStore()` (LRU, 1000 instances); `keyValueStore(kv)` adapts any string KV with
+  expiry (Cloudflare KV fits directly); `state: false` / `--stateless` restores the old behavior.
+  Records are JSON: `{widget, state, pending}`, with binary values as `{state, buffer_paths, buffers}`.
+- Tools (only when stateful): `anymcpapp_comm` (`visibility: ["app"]`), `anymcpapp_get_state`,
+  `anymcpapp_set_state`. Widget names may not clash with them.
+  - The view's comm `update` merges into `state`. Keys it sets are dropped from `pending`,
+    because the view's value is newer.
+  - `set_state` validates with `validatePatch` against the widget's `inputSchema`, then merges
+    into `state` and `pending`.
+  - `pending` goes back on the view's next comm reply or `sync` poll (`sync_interval_ms`, default
+    2000, `--sync-interval`).
+  - Comm `custom` (`model.send`) gets no reply. Unknown instances return `unknown_instance`, and
+    the view retries with `restore`, as with Python.
+  - Operations on one instance are serialized within a process; across processes the store is
+    last-writer-wins.
+- Payload: `backend: true` plus a new `python: false`. It keeps `experimental.invoke` failing
+  fast, and it drops "Python validators" from the descriptions (`toolDescriptionSuffix({python})`,
+  `appToolDescriptions(..., python)`). Python payloads omit it (= backend), so the Python side is
+  unchanged.
+- **Serverless caveat:** a memory store is per instance. The view always recovers through
+  `restore`, but `set_state` fails with "unknown widget instance" if the call lands on an instance
+  that never saw the widget. Use `keyValueStore` (watch free-tier write limits: every user change
+  is a write) where the platform doesn't reuse warm instances.
+- **Verified**:
+  - 79 JS tests (9 new in `server.test.ts`: comm/sync, pending precedence, validation, restore,
+    binary, shared KV store across app instances, LRU, reserved names).
+  - Browser e2e 42/42: new `npx-stateless` server kind. `npx` now checks that clicks reach the
+    server and that `anymcpapp_set_state` updates the view.
+  - `e2e/serverless/run.sh`: `check-endpoint.mjs` now does a comm → set_state → sync round trip.
+    It passes on Cloudflare (wrangler dev), AWS, Vercel, Deno and GCP. `netlify dev` runs each
+    call in a fresh context, so set_state reports "another instance" there, the caveat above.
+- **Not verified:** in Claude.ai itself (expected to work: the Python server's `anymcpapp_set_state`
+  and view polling use the same host paths).
+
+## 16. Scoping stored state to the connection/session (2026-12-09)
+
+Before this, any caller that knew an instance id could read, change, or `restore` it. With a shared
+`keyValueStore` that meant across all users of a deployment.
+
+- Every record is stored under a scope, keyed `<sha256(scope)[:32]>:<instance>`, so one store can
+  serve everyone. Records are read and written only through `scoped(store, scope)`; the per-process
+  lock key includes the scope too.
+- **What a scope is.** `createServer(ctx)` resolves it once per server, and `createMcpHandler`
+  passes `McpRequestContext`:
+  - HTTP with `authInfo`: `[clientId, extra.sub]`.
+  - Anonymous HTTP (`requestInfo` only): `"http"`. HTTP MCP is per-request with no session id
+    (this SDK's `createMcpHandler` is stateless in both protocol eras), so nothing more specific
+    exists to bind to. The unguessable 128-bit instance id is the boundary, as it was.
+  - No ctx (stdio, in-process transports): a random id per `createServer()` call, i.e. per
+    connection.
+  - Override: `scope: (ctx) => string | undefined`.
+  - The model's tool calls and the view's `callServerTool` go through the same host connection or
+    credentials, so they share a scope.
+- Other scopes' instances answer exactly like missing ones ("unknown widget instance" /
+  `unknown_instance`), so ids can't be probed. `restore` only writes into the caller's own scope.
+- Instance ids must be 32 hex digits. Anything else is never looked up or stored (no planting
+  arbitrary keys via `restore`).
+- **Verified:**
+  - 82 JS tests. New: two connections to one app can't read, write, or comm each other's widgets
+    (a restore stays in the caller's own scope). Auth principals and custom scopes are kept apart.
+    Malformed ids are rejected and nothing is stored. Over real Streamable HTTP, separate requests
+    and a second anonymous client share the scope.
+  - Browser e2e 30/30 (npx, npx-stateless, static).
+  - Serverless emulators: unchanged from §15 (5 round trips ok; `netlify dev` needs a shared
+    store).
+  - stdio and `.mcpb` checks pass.
+- **Not done:** the Python server still keys instances by id alone (same capability model as
+  anonymous HTTP here).
+
+## 17. Server-side state is opt-in; stateless re-render is the default (2026-12-09)
+
+Concerns with §15-16 as the default: serverless free-tier limits (a write per user change, a
+request per poll) and holding user state on a server. The npx server is now stateless by default
+again:
+
+- `createAnyMcpApp`'s `state` defaults to none. Opt in with `state: memoryStore()` or
+  `keyValueStore(kv)`, or the CLI's `--state` (replaces `--stateless`). Scaffolded serverless
+  projects and `.mcpb` bundles are stateless.
+- Default behavior, as documented in USAGE "Changing a displayed widget":
+  - To change a displayed widget, the model calls the widget tool again with the full state, and
+    a new copy is shown.
+  - On hosts with app-provided tools, the view's `<widget>_set_state` changes it in place.
+  - The user's changes reach the model through `ui/update-model-context`, which Claude reads
+    ("Reading widget context"), so the model can carry them into the new copy.
+- The descriptions shown to the model already say this for `backend: false` (`describe.ts`).
+- Kept for later (discussed, not built): moving state between views in the browser
+  (`BroadcastChannel`, if views of one conversation share an origin on Claude), and a relay that
+  stores only the model's pending changes, briefly.
+- **Verified:**
+  - 82 JS tests. State tests now opt in; the default tests check there are no state tools and that
+    the description says to call the tool again.
+  - Browser e2e 42/42: `npx` is stateless, and the new `npx-state` kind runs with `--state`.
+  - stdio check, both ways: default 1 tool with `backend=false`; `--state` 4 tools.
+  - Scaffold and `.mcpb` tests: 15 passed.

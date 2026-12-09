@@ -1,4 +1,4 @@
-// Entry point bundled by esbuild into server/index.mjs: the frontend-only anymcpapp server over stdio.
+// Entry point bundled by esbuild into server/index.mjs: the npx anymcpapp server over stdio (stateless).
 import { createAnyMcpApp } from {{ dist_index | json }};
 import runtimeJs from {{ dist_runtime | json }};
 import { serveStdio } from {{ dist_node | json }};

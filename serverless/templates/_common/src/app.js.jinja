@@ -1,4 +1,8 @@
-// The MCP server: one tool + UI resource per widget, stateless and frontend-only.
+// The MCP server: one tool + UI resource per widget, stateless and frontend-only. To change a
+// displayed widget, the model calls its tool again, which shows a new copy with the new state.
+// Opt in to in-place changes (anymcpapp_get_state / anymcpapp_set_state; views then poll this
+// endpoint and each user change is stored) with { state: memoryStore() }, or a shared store such
+// as { state: keyValueStore(kv) } on platforms that run many instances; see the anymcpapp USAGE.
 import { createAnyMcpApp } from "anymcpapp";
 import runtimeJs from "anymcpapp/runtime-source";
 import { widgets } from "./widgets.generated.js";

@@ -7,13 +7,12 @@ findings, and protocol notes.
 
 | path | what |
 |---|---|
-| `js/` | npm package `anymcpapp`: the view runtime (AnyModel over the MCP Apps bridge, AFM lifecycle, CSP-aware ESM loader), the stateless frontend-only MCP server, and the `npx anymcpapp` CLI. `pnpm run build` also copies the runtime into the Python package. |
+| `js/` | npm package `anymcpapp`: the view runtime (AnyModel over the MCP Apps bridge, AFM lifecycle, CSP-aware ESM loader), the stateless frontend-only MCP server (server-side state opt-in), and the `npx anymcpapp` CLI. `pnpm run build` also copies the runtime into the Python package. |
 | `python/` | PyPI package `anymcpapp`: the opt-in Python server (FastMCP) that hosts anywidget classes, and `anymcpapp export`. |
 | `examples/` | example widgets (`demo_widgets.py`) and their frontend-only export (`exported/`). |
 | `mcpb/` | `build.py` (uv script) and the Jinja `templates/` it renders into double-clickable `.mcpb` bundles (Node or Python server). |
 | `serverless/` | `scaffold.py` (uv script) and the Jinja `templates/` it renders into deployable serverless projects. |
 | `e2e/` | end-to-end tests: `run.py` (npx, static-site and Python servers + runtime in Chromium/Firefox/WebKit under Claude's and the spec's CSP) and `serverless/run.sh` (every scaffold target in its platform's local runtime). |
-| `probe/` | the CSP probe MCP App used to measure host sandboxes (see [`DESIGN.md`](DESIGN.md) §6-7). |
 | `dev-docs/` | this file and [`DESIGN.md`](DESIGN.md). |
 
 ## Development

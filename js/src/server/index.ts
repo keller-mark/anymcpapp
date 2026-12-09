@@ -1,5 +1,5 @@
 /** Library entry (platform-neutral): build an anymcpapp server, e.g. in a Cloudflare Worker. */
-export { createAnyMcpApp, RESOURCE_MIME_TYPE, SYNC_INTERVAL_MS, VERSION, type AnyMcpApp, type AnyMcpAppOptions } from "./server.ts";
+export { createAnyMcpApp, defaultScope, RESOURCE_MIME_TYPE, SYNC_INTERVAL_MS, VERSION, type AnyMcpApp, type AnyMcpAppOptions } from "./server.ts";
 export {
   DEFAULT_CDNS,
   importOrigins,

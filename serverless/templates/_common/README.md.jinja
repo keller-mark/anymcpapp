@@ -3,7 +3,10 @@
 
 An [anymcpapp](https://www.npmjs.com/package/anymcpapp) MCP server on **{% block title %}{% endblock %}**. Each widget is an MCP
 tool whose result renders the widget as an interactive MCP App (Claude, ChatGPT, VS Code, ...).
-The server is stateless: widget state lives in the view, so there is nothing to maintain.
+The server is stateless: widget state lives in the view, so there is nothing to maintain. To change
+a widget that's already displayed, the model calls its tool again, which shows a new copy with the
+new state. To change widgets in place instead, opt in to server-side state in `src/app.js` (see the
+comment there); views then poll the endpoint and each user change is stored.
 
 Widgets:
 {% for w in widgets -%}

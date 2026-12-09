@@ -12,8 +12,11 @@ Python script with a widget class, or an anymcpapp manifest.
   Cursor. Each user runs the server on their own machine, so nobody hosts anything.
 - **HTTP** gives you a URL to add as a remote ("custom") connector. Clients that only take URLs
   (Claude.ai web and mobile, ChatGPT) need it.
-- **`npx` and serverless support frontend-only widgets:** a stateless server that only echoes tool arguments
-  as the widget's initial state, with all logic in the ES module.
+- **`npx` and serverless support widgets without Python:** all logic is in the ES module, and the
+  server is stateless. It only echoes tool arguments as the widget's initial state, and state
+  lives in the view. **To change a widget that's already displayed, the model calls the widget
+  tool again, which displays a new copy** (see [Changing a displayed widget](#changing-a-displayed-widget)).
+  Server-side state, which changes the widget in place, is opt-in (`--state`).
 - **The Python server hosts real anywidget instances:** validators, observers and
   `@anywidget.experimental.command` run, and the model can change state server-side
   (`anymcpapp_set_state`). See [Frontend-only vs Python](#frontend-only-vs-python).
@@ -213,9 +216,43 @@ Each project contains:
 - a README with deploy and connect steps.
 
 After editing `widgets/`, run `npm run widgets` to regenerate the bundle, and `npm run local` to
-try it at http://127.0.0.1:3001/mcp. The endpoint is stateless and only echoes tool arguments,
-so it's safe to leave public. Anyone with the URL can use your quota, though, so set a budget
-alert on AWS and GCP.
+try it at http://127.0.0.1:3001/mcp. By default the endpoint is stateless and only echoes tool
+arguments, so it's safe to leave public. Anyone with the URL can use your quota, though, so set a
+budget alert on AWS and GCP.
+
+**Opt-in server-side state on serverless.** Pass `state` in `src/app.js` to let the model change
+displayed widgets in place (see [Changing a displayed widget](#changing-a-displayed-widget)).
+`memoryStore()` keeps state in each function instance's own memory. A view that reaches an
+instance that doesn't know it restores itself there, so the user's changes are never lost. But the
+model's `anymcpapp_set_state` fails with "unknown widget instance" when it lands on an instance
+that never saw the widget. Platforms that reuse a warm instance (Lambda, Cloudflare, Vercel, Cloud
+Run, Deno Deploy at low traffic) mostly work; `netlify dev` runs every call in a fresh context, so
+there it never does. For reliable set_state, pass a shared store:
+
+```ts
+import { createAnyMcpApp, keyValueStore } from "anymcpapp";
+import { env } from "cloudflare:workers";
+
+// Cloudflare KV fits directly (bind a namespace as ANYMCPAPP_STATE in wrangler.jsonc).
+const app = createAnyMcpApp(widgets, { runtimeJs, state: keyValueStore(env.ANYMCPAPP_STATE) });
+// Anything else: wrap it as { get(key) -> string | null, put(key, value, { expirationTtl }) }.
+```
+
+**Who can reach stored state.** Every record is scoped to the caller that displayed the widget.
+A caller in another scope gets "unknown widget instance", even with the id, and its `restore`
+lands in its own scope:
+- stdio: the connection (one client process).
+- HTTP with auth: the token's client id and subject (`authInfo.clientId`, `authInfo.extra.sub`).
+- Anonymous HTTP: one shared scope. HTTP MCP is per-request with no session, so the random
+  128-bit instance id (shown only to that conversation's model and view) is the only boundary.
+- Your own rule: `createAnyMcpApp(widgets, { scope: (ctx) => ... })`, e.g. a user id from a header
+  your platform's auth sets.
+
+Store keys are `<hash of scope>:<instance id>`, so one shared store can serve every user.
+
+Costs of opting in: each user change writes the store once, and each visible widget calls the
+endpoint every 2-30 s (see `syncIntervalMs`). Check that against your store's free-tier limits (Cloudflare KV Free: 1,000
+writes/day).
 
 To write your own entry point, the library is platform-neutral (web `Request`/`Response`):
 
@@ -239,7 +276,8 @@ export const handler = toLambdaHandler(app.fetch);                    // AWS Lam
   module that scaffolded projects use (`npm run widgets`).
 - The handler serves MCP at any path ending in `/mcp`, so it also works under a prefix such as
   `/api/mcp`.
-- For a stateless Node server on your own machine or VM, use `npx anymcpapp --http --port 3001 <WIDGET>`.
+- For a Node server on your own machine or VM, use `npx anymcpapp --http --port 3001 <WIDGET>`
+  (add `--state` for in-place changes; one process, so the in-memory store just works).
 
 </details>
 
@@ -441,10 +479,14 @@ user's changes into the model's context.
 
 **Frontend-only** (`npx`, serverless):
 - Widget logic lives only in the ES module.
-- `model.get/set/on/save_changes` work, with state living in the view.
+- `model.get/set/on/save_changes` work, with state living in the view. The view makes no server
+  calls.
 - `model.send()` is a no-op and `experimental.invoke()` rejects.
-- No binary traits or buffers.
-- The server you run is none (local `npx`) or stateless (serverless).
+- The server you run is none (local `npx`) or a stateless function (serverless).
+- Changing a displayed widget re-renders it (a new copy), unless you opt in to server-side state
+  (`--state`). Then `save_changes` also sends changes to the server, which stores them (no code
+  runs there), `model.send()` reaches it but nothing answers, and binary values are stored as
+  base64 (shown to the model as `<binary>`).
 
 **Python server:**
 - Widget logic lives in the ES module plus the Python class.
@@ -458,18 +500,41 @@ user's changes into the model's context.
 (type, default, description) and how to read and change it after the widget is displayed:
 - **Setting initial state:** widget tool arguments (both).
 - **The user's changes:** pushed into the model's context (both).
-- **Reading and changing the live widget:**
-  - Frontend-only: `<widget>_get_state` / `<widget>_set_state`, tools provided by the view. They
-    need a host that supports app-provided tools. Otherwise the model calls the widget tool again
-    with the full state, which shows a new copy.
-  - Python server: `anymcpapp_get_state` / `anymcpapp_set_state`. Validators and observers run,
-    and the view syncs within seconds. The view's own tools work too.
-- `<widget>_set_state` takes only the keys to change and checks them against the schema
-  (unknown keys, types, enums). It applies them like one Jupyter update message and returns the
-  resulting state.
-- App-provided tools come from the MCP Apps draft spec. Hosts don't advertise support, so the
-  model is told to use them "if your client lists them".
+- **Reading and changing the live widget:** see [Changing a displayed widget](#changing-a-displayed-widget).
+### Changing a displayed widget
 
+How the model changes a widget that's already in the chat depends on the server and the host:
+
+| Server | Host lists app-provided tools | Host doesn't (e.g. Claude, 2026-12) |
+|---|---|---|
+| npx / serverless (default, stateless) | in place: `<widget>_set_state` | **re-render**: the model calls the widget tool again with the full state |
+| npx / serverless with `--state` / `state` | in place | in place: `anymcpapp_set_state`, views poll |
+| Python | in place | in place: `anymcpapp_set_state`, views poll |
+
+**Default npx behavior: re-render to update.** The npx server keeps no state, so a later tool call
+can't reach a view that's already displayed (MCP Apps delivers a tool result only to the view that
+call creates). The widget tool's description tells the model so: to change a displayed widget, call
+the tool again with the complete desired state. The chat then shows a new copy with that state,
+and the earlier copy keeps its old state. The model still sees the user's changes without any
+server: the view pushes them into its context (`ui/update-model-context`), so it can carry them
+into the new copy's arguments.
+
+This keeps the server stateless and free of polling: nothing is stored, the view makes no server
+calls, and a serverless deployment only runs when the model calls a tool.
+
+**Opting in to in-place changes** (`npx anymcpapp --state ...`, or
+`createAnyMcpApp(widgets, { state: memoryStore() | keyValueStore(kv) })`):
+- The server also offers `anymcpapp_get_state` / `anymcpapp_set_state`. The model passes the
+  instance id from the widget tool's result and only the keys to change.
+- The view sends the user's changes to the server and polls it for the model's (every 2 s while
+  visible, backing off to 30 s). It updates within seconds.
+- Costs: one store write per user change, plus a request per poll. On serverless, mind free-tier
+  limits and use a shared store (see the serverless scenario).
+- Stored state is scoped to the connection or user that displayed the widget (same section).
+
+**App-provided tools** (`<widget>_get_state` / `<widget>_set_state`, served by the view itself)
+change the widget in place with no server state or polling, on hosts that implement this part of
+the MCP Apps draft. The model is told to use them "if your client lists them".
 
 - `<widget>_set_state` takes only the keys to change and checks them against the schema
   (unknown keys, types, enums). It applies them like one Jupyter update message and returns the

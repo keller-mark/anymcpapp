@@ -37,7 +37,8 @@ const chart: WidgetDefinition = {
   modelContext: false,
 };
 
-async function connect(widgets: WidgetDefinition[], opts: Partial<AnyMcpAppOptions> = {}) {
+const connect = (widgets: WidgetDefinition[], opts: Partial<AnyMcpAppOptions> = {}) => connectWith(widgets, opts);
+async function connectWith(widgets: WidgetDefinition[], opts: Partial<AnyMcpAppOptions> = {}) {
   const app = createAnyMcpApp(widgets, { runtimeJs: RUNTIME, ...opts });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await app.createServer().connect(serverTransport);
@@ -48,7 +49,7 @@ async function connect(widgets: WidgetDefinition[], opts: Partial<AnyMcpAppOptio
 
 describe("frontend-only server", () => {
   it("registers a tool + UI resource per widget", async () => {
-    const { client } = await connect([counter, chart], { state: false });
+    const { client } = await connect([counter, chart]);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(["chart", "counter"]);
     const t = tools.find((t) => t.name === "counter")!;
@@ -59,7 +60,7 @@ describe("frontend-only server", () => {
   });
 
   it("echoes default-filled arguments as a frontend-only payload", async () => {
-    const { client } = await connect([counter], { state: false });
+    const { client } = await connect([counter]);
     const res: any = await client.callTool({ name: "counter", arguments: { label: "hi" } });
     expect(res.isError).toBeFalsy();
     const p = res.structuredContent[RESULT_KEY];
@@ -74,6 +75,7 @@ describe("frontend-only server", () => {
     });
     expect(res.content[0].text).toContain(p.instance);
     expect(p.sync_interval_ms).toBeUndefined();
+    expect(res.content[0].text).toContain("otherwise call `counter` again with the full state");
   });
 
   it("merges initialState < schema defaults < arguments", async () => {
@@ -134,7 +136,7 @@ describe("frontend-only server", () => {
   });
 
   it("works over Streamable HTTP through the Node adapter", async () => {
-    const app = createAnyMcpApp([counter], { runtimeJs: RUNTIME, allowedHosts: ["127.0.0.1"] });
+    const app = createAnyMcpApp([counter], { runtimeJs: RUNTIME, allowedHosts: ["127.0.0.1"], state: memoryStore() });
     const server = await serveHttp(app, { host: "127.0.0.1", port: 0 });
     const { port } = server.address() as { port: number };
     try {
@@ -142,6 +144,16 @@ describe("frontend-only server", () => {
       await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
       const res: any = await client.callTool({ name: "counter", arguments: { count: 5 } });
       expect(res.structuredContent[RESULT_KEY].state).toEqual({ count: 5 });
+      // Each HTTP request builds a fresh server: state must still be found by the next request
+      // (anonymous HTTP shares one scope), including from a second client.
+      const { instance } = res.structuredContent[RESULT_KEY];
+      const other = new Client({ name: "other", version: "0" });
+      await other.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
+      const set: any = await other.callTool({ name: "anymcpapp_set_state", arguments: { instance, state: { count: 6 } } });
+      expect(set.isError).toBeFalsy();
+      const got: any = await client.callTool({ name: "anymcpapp_get_state", arguments: { instance } });
+      expect(got.structuredContent.state).toEqual({ count: 6 });
+      await other.close();
       await client.close();
     } finally {
       server.close();
@@ -188,7 +200,11 @@ describe("server-side state (npx server)", () => {
   const update = (state: Record<string, unknown>) => ({ data: { method: "update", state, buffer_paths: [] }, buffers: [] });
   const sync = { data: { method: "sync" }, buffers: [] };
 
-  it("is on by default: get/set tools, an app-only comm tool, and a backend payload", async () => {
+  // Opt-in: every test here passes a store.
+  const connect = (widgets: WidgetDefinition[], opts: Partial<AnyMcpAppOptions> = {}) =>
+    connectWith(widgets, { state: memoryStore(), ...opts });
+
+  it("when opted in: get/set tools, an app-only comm tool, and a backend payload", async () => {
     const { client } = await connect([counter]);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(["anymcpapp_comm", "anymcpapp_get_state", "anymcpapp_set_state", "counter"]);
@@ -238,10 +254,11 @@ describe("server-side state (npx server)", () => {
 
   it("restores an instance it doesn't know from the view's snapshot (another serverless instance)", async () => {
     const { client } = await connect([counter]);
-    expect(await comm(client, { instance: "lost", message: sync })).toEqual({ messages: [], unknown_instance: true });
+    const lost = "0123456789abcdef0123456789abcdef";
+    expect(await comm(client, { instance: lost, message: sync })).toEqual({ messages: [], unknown_instance: true });
     const restore = { widget: "counter", state: { count: 3 }, buffer_paths: [], buffers: [] };
-    expect(await comm(client, { instance: "lost", message: sync, restore })).toEqual({ messages: [] });
-    const got: any = await client.callTool({ name: "anymcpapp_get_state", arguments: { instance: "lost" } });
+    expect(await comm(client, { instance: lost, message: sync, restore })).toEqual({ messages: [] });
+    const got: any = await client.callTool({ name: "anymcpapp_get_state", arguments: { instance: lost } });
     expect(got.structuredContent.state).toEqual({ count: 3 });
   });
 
@@ -254,15 +271,70 @@ describe("server-side state (npx server)", () => {
     expect(got.structuredContent.state).toEqual({ count: 0, blob: { data: "<binary>" } });
   });
 
-  it("shares state between app instances through a key-value store", async () => {
+  it("shares state between app instances of one scope through a key-value store", async () => {
     const kv = new Map<string, string>();
     const store = keyValueStore({ get: async (k) => kv.get(k), put: async (k, v) => void kv.set(k, v) });
-    const a = await connect([counter], { state: store });
-    const b = await connect([counter], { state: store });
+    const a = await connect([counter], { state: store, scope: () => "user-1" });
+    const b = await connect([counter], { state: store, scope: () => "user-1" });
     const { instance } = await display(a.client);
     await b.client.callTool({ name: "anymcpapp_set_state", arguments: { instance, state: { count: 9 } } });
     expect(await comm(a.client, { instance, message: sync })).toEqual({ messages: [update({ count: 9 })] });
-    expect([...kv.keys()]).toEqual([`anymcpapp:${instance}`]);
+    expect([...kv.keys()]).toEqual([expect.stringMatching(new RegExp(`^anymcpapp:[0-9a-f]{32}:${instance}$`))]);
+  });
+
+  it("keeps each connection's widgets to itself, even with the instance id", async () => {
+    const app = createAnyMcpApp([counter], { runtimeJs: RUNTIME, state: memoryStore() });
+    const open = async () => {
+      const [ct, st] = InMemoryTransport.createLinkedPair();
+      await app.createServer().connect(st);
+      const client = new Client({ name: "test", version: "0" });
+      await client.connect(ct);
+      return client;
+    };
+    const mine = await open();
+    const other = await open();
+    const { instance } = await display(mine, { count: 4 });
+
+    const read: any = await other.callTool({ name: "anymcpapp_get_state", arguments: { instance } });
+    expect(read.isError).toBe(true);
+    expect(read.content[0].text).toContain("unknown widget instance");
+    const write: any = await other.callTool({ name: "anymcpapp_set_state", arguments: { instance, state: { count: 666 } } });
+    expect(write.isError).toBe(true);
+    expect(await comm(other, { instance, message: update({ count: 666 }) })).toEqual({ messages: [], unknown_instance: true });
+    // A restore lands in the caller's own scope; the original is untouched.
+    const restore = { widget: "counter", state: { count: 666 }, buffer_paths: [], buffers: [] };
+    await comm(other, { instance, message: sync, restore });
+    const got: any = await mine.callTool({ name: "anymcpapp_get_state", arguments: { instance } });
+    expect(got.structuredContent.state).toEqual({ count: 4 });
+    expect(await comm(mine, { instance, message: sync })).toEqual({ messages: [] });
+  });
+
+  it("scopes HTTP callers by their authenticated principal, or a custom scope", async () => {
+    const { defaultScope } = await import("../src/server/server.ts");
+    const req = new Request("https://w.example/mcp");
+    const auth = (clientId: string, sub?: string) => ({ token: "t", clientId, scopes: [], extra: sub ? { sub } : undefined });
+    expect(defaultScope({ era: "modern", requestInfo: req })).toBe("http");
+    expect(defaultScope({ era: "modern", requestInfo: req, authInfo: auth("c", "alice") })).not.toBe(
+      defaultScope({ era: "modern", requestInfo: req, authInfo: auth("c", "bob") }),
+    );
+    expect(defaultScope(undefined)).not.toBe(defaultScope(undefined)); // each connection its own
+
+    const store = memoryStore();
+    const alice = await connect([counter], { state: store, scope: () => "alice" });
+    const bob = await connect([counter], { state: store, scope: () => "bob" });
+    const { instance } = await display(alice.client);
+    const res: any = await bob.client.callTool({ name: "anymcpapp_get_state", arguments: { instance } });
+    expect(res.isError).toBe(true);
+  });
+
+  it("never stores malformed instance ids", async () => {
+    const kv = new Map<string, string>();
+    const store = keyValueStore({ get: async (k) => kv.get(k), put: async (k, v) => void kv.set(k, v) });
+    const { client } = await connect([counter], { state: store });
+    const restore = { widget: "counter", state: {}, buffer_paths: [], buffers: [] };
+    const res: any = await client.callTool({ name: "anymcpapp_comm", arguments: { instance: "../x", message: sync, restore } });
+    expect(res.isError).toBe(true);
+    expect(kv.size).toBe(0);
   });
 
   it("memoryStore evicts the least recently used instance", async () => {
@@ -277,6 +349,6 @@ describe("server-side state (npx server)", () => {
   });
 
   it("rejects widget names that clash with the state tools", () => {
-    expect(() => createAnyMcpApp([{ ...counter, name: "anymcpapp_get_state" }], { runtimeJs: "" })).toThrow(/reserved/);
+    expect(() => createAnyMcpApp([{ ...counter, name: "anymcpapp_get_state" }], { runtimeJs: "", state: memoryStore() })).toThrow(/reserved/);
   });
 });

@@ -5,14 +5,21 @@
  * Each widget becomes a tool (`<name>`) plus a UI resource (`ui://anymcpapp/<name>.html`). The
  * tool echoes its (schema-validated, default-filled) arguments back as the widget's initial state.
  *
- * By default the server also keeps each displayed widget's state in a `StateStore` (in memory
- * unless given another), so the model can read and change a displayed widget on any host with
+ * By default the server is stateless (frontend-only): state lives in the view. The model changes a
+ * displayed widget through the view's app-provided tools on hosts that support them; otherwise it
+ * calls the widget tool again, which displays a new copy with the new state.
+ *
+ * Opt-in (`state: memoryStore()` / `keyValueStore(...)`, CLI `--state`): the server keeps each
+ * displayed widget's state in a `StateStore`, so the model can read and change it on any host with
  * `anymcpapp_get_state` / `anymcpapp_set_state`, the same tools as the Python server. The view
- * reports its changes over `anymcpapp_comm` and polls it for the model's. `state: false` makes the
- * server stateless (frontend-only). Widgets that need Python (validators, observers, commands) use
+ * reports its changes over `anymcpapp_comm` and polls it for the model's.
+ *
+ * Stored state is scoped: every record lives under the scope of the connection that displayed it
+ * (see `AnyMcpAppOptions.scope`), and a caller in another scope cannot read, change, or restore
+ * it, even with the instance id. Widgets that need Python (validators, observers, commands) use
  * the Python server.
  */
-import { fromJsonSchema, McpServer, createMcpHandler, type CallToolResult } from "@modelcontextprotocol/server";
+import { fromJsonSchema, McpServer, createMcpHandler, type CallToolResult, type McpRequestContext } from "@modelcontextprotocol/server";
 import {
   COMM_TOOL,
   PROTOCOL_VERSION,
@@ -25,7 +32,7 @@ import {
   type WidgetPayload,
 } from "../protocol.ts";
 import { GET_STATE_TOOL, SET_STATE_TOOL, resultText, toolDescriptionSuffix, validatePatch } from "../describe.ts";
-import { decodeState, describeEncoded, encodeState, memoryStore, type InstanceRecord, type StateStore } from "./state.ts";
+import { decodeState, describeEncoded, encodeState, type InstanceRecord, type StateStore } from "./state.ts";
 import {
   ANY_OBJECT_SCHEMA,
   DEFAULT_CDNS,
@@ -59,19 +66,73 @@ export interface AnyMcpAppOptions {
    */
   allowedHosts?: string[];
   /**
-   * Where displayed widgets' state is kept, so the model can read and change it with
-   * `anymcpapp_get_state` / `anymcpapp_set_state`. Default: `memoryStore()` (in-process). On
-   * serverless platforms that run many instances, pass a shared store (`keyValueStore(...)`).
-   * `false`: stateless and frontend-only (the model can only change a displayed widget through
-   * app-provided tools, on hosts that support them).
+   * Opt-in server-side state. Default (omitted or `false`): stateless and frontend-only; to change
+   * a displayed widget, the model uses its app-provided tools (on hosts that support them) or calls
+   * the widget tool again, which displays a new copy.
+   *
+   * With a store, the server keeps each displayed widget's state, so the model can read and change
+   * it in place on any host with `anymcpapp_get_state` / `anymcpapp_set_state`. The cost: views
+   * poll the server, and every user change is written to the store. `memoryStore()` suits stdio
+   * and single-process servers. On serverless platforms that run many instances, pass a shared
+   * store (`keyValueStore(...)`).
    */
   state?: StateStore | false;
   /** How often the view polls for the model's changes (ms), backing off when idle. 0: never. Default 2000. */
   syncIntervalMs?: number;
+  /**
+   * Who may reach a stored widget. Each record is stored under the scope of the caller that
+   * displayed it, and only callers with the same scope can read, change, or restore it. Return a
+   * stable string per user/session (e.g. from a header your platform's auth sets), or `undefined`
+   * for the default:
+   *   - authenticated HTTP (`authInfo`): the client id and subject (`extra.sub`) of the token;
+   *   - anonymous HTTP: one shared scope; the unguessable instance id is the only boundary
+   *     (HTTP MCP is per-request, so there is no transport session to bind to);
+   *   - stdio and other `createServer()` connections: that connection.
+   */
+  scope?: (ctx: McpRequestContext | undefined) => string | undefined;
 }
 
 export const SYNC_INTERVAL_MS = 2000;
 const RESERVED_NAMES = new Set([COMM_TOOL, GET_STATE_TOOL, SET_STATE_TOOL]);
+/** Instance ids are 128 random bits as 32 hex digits; anything else is never stored or looked up. */
+const INSTANCE_ID = /^[0-9a-f]{32}$/;
+
+/** The default scope of a connection (see `AnyMcpAppOptions.scope`). */
+export function defaultScope(ctx: McpRequestContext | undefined): string {
+  const auth = ctx?.authInfo;
+  if (auth) {
+    const sub = (auth.extra as Record<string, unknown> | undefined)?.sub;
+    return `auth:${JSON.stringify([auth.clientId ?? null, typeof sub === "string" ? sub : null])}`;
+  }
+  if (ctx?.requestInfo) return "http";
+  return `connection:${crypto.randomUUID()}`;
+}
+
+/** A state store restricted to one scope: keys are prefixed with a hash of the scope. */
+interface Scope {
+  key(instance: string): Promise<string>;
+  get(instance: string): Promise<InstanceRecord | undefined>;
+  set(instance: string, record: InstanceRecord): Promise<void>;
+}
+
+function scoped(store: StateStore, scope: string): Scope {
+  const prefix = (async () => {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(scope));
+    return [...new Uint8Array(digest)].slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("");
+  })();
+  const key = async (instance: string) => `${await prefix}:${instance}`;
+  return {
+    key,
+    async get(instance) {
+      if (!INSTANCE_ID.test(instance)) return undefined;
+      return (await store.get(await key(instance))) ?? undefined;
+    },
+    async set(instance, record) {
+      if (!INSTANCE_ID.test(instance)) throw new Error(`invalid instance id ${JSON.stringify(instance)}`);
+      await store.set(await key(instance), record);
+    },
+  };
+}
 
 type ToolResult = CallToolResult;
 
@@ -122,8 +183,11 @@ function withCors(res: Response): Response {
 }
 
 export interface AnyMcpApp {
-  /** A fresh MCP server with every widget registered (for stdio or custom transports). */
-  createServer(): McpServer;
+  /**
+   * A fresh MCP server with every widget registered (for stdio or custom transports). Widget state
+   * it stores is scoped to it (one connection) unless `ctx` or the `scope` option says otherwise.
+   */
+  createServer(ctx?: McpRequestContext): McpServer;
   /**
    * Web-standard HTTP handler: MCP at `/mcp` (or any path ending in `/mcp`), assets at
    * `/anymcpapp/assets/*`, CORS everywhere. Pass it straight to Cloudflare Workers, Deno,
@@ -138,7 +202,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
   const publicUrl = options.publicUrl?.replace(/\/+$/, "");
   const cdns = options.cdnDomains ?? DEFAULT_CDNS;
   const assets = new Map<string, { type: string; text: string }>();
-  const store = options.state === false ? null : (options.state ?? memoryStore());
+  const store = options.state || null;
   const syncIntervalMs = options.syncIntervalMs ?? SYNC_INTERVAL_MS;
   const byName = new Map<string, WidgetDefinition>();
   for (const w of widgets) {
@@ -202,11 +266,11 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
     return assets.get(file);
   }
 
-  async function render(w: WidgetDefinition, args: Record<string, unknown>): Promise<CallToolResult> {
+  async function render(w: WidgetDefinition, args: Record<string, unknown>, scope: Scope | null): Promise<CallToolResult> {
     const state = { ...structuredClone(w.initialState ?? {}), ...schemaDefaults(w.inputSchema), ...args };
     const instance = crypto.randomUUID().replaceAll("-", "");
-    const backend = store !== null;
-    if (store) await store.set(instance, { widget: w.name, state: encodeState(state), pending: null });
+    const backend = scope !== null;
+    if (scope) await scope.set(instance, { widget: w.name, state: encodeState(state), pending: null });
     const payload: WidgetPayload = {
       version: PROTOCOL_VERSION,
       widget: w.name,
@@ -234,11 +298,13 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
   }
 
   /** `anymcpapp_comm`: the view's changes in, the model's pending changes out (Python server semantics). */
-  function handleComm(store: StateStore, { instance, message, restore }: CommToolArgs): Promise<ToolResult> {
-    return locked(instance, async () => {
-      let rec: InstanceRecord | null | undefined = await store.get(instance);
+  async function handleComm(scope: Scope, { instance, message, restore }: CommToolArgs): Promise<ToolResult> {
+    if (!INSTANCE_ID.test(instance)) return errorResult(`invalid instance id ${JSON.stringify(instance)}`);
+    return locked(await scope.key(instance), async () => {
+      let rec: InstanceRecord | undefined = await scope.get(instance);
       let dirty = false;
       if (!rec && restore) {
+        // Only ever into the caller's own scope: a view can restore its widget, never reach another scope's.
         // This process doesn't know the instance (restart, another serverless instance, eviction):
         // recreate it from the view's snapshot, which already includes this message's values.
         if (!byName.has(restore.widget)) return errorResult(`cannot restore unknown widget ${JSON.stringify(restore.widget)}`);
@@ -263,7 +329,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
         rec.pending = null;
         dirty = true;
       }
-      if (dirty) await store.set(instance, rec);
+      if (dirty) await scope.set(instance, rec);
       return { content: [], structuredContent: { messages } satisfies CommToolResult };
     });
   }
@@ -283,14 +349,16 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
     };
   }
 
-  async function getState(store: StateStore, instance: string): Promise<ToolResult> {
-    const rec = await store.get(instance);
+  // Another scope's instances answer exactly like nonexistent ones, so ids can't be probed.
+  async function getState(scope: Scope, instance: string): Promise<ToolResult> {
+    const rec = await scope.get(instance);
     return rec ? stateResult(rec, instance) : unknownInstance(instance);
   }
 
-  function setState(store: StateStore, instance: string, patch: Record<string, unknown>): Promise<ToolResult> {
-    return locked(instance, async () => {
-      const rec = await store.get(instance);
+  async function setState(scope: Scope, instance: string, patch: Record<string, unknown>): Promise<ToolResult> {
+    if (!INSTANCE_ID.test(instance)) return unknownInstance(instance);
+    return locked(await scope.key(instance), async () => {
+      const rec = await scope.get(instance);
       if (!rec) return unknownInstance(instance);
       const w = byName.get(rec.widget);
       if (!w) return errorResult(`widget ${JSON.stringify(rec.widget)} is not served here`);
@@ -298,12 +366,12 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
       if (errors.length) return errorResult(`Not changed: ${errors.join("; ")}.`);
       rec.state = encodeState({ ...decodeState(rec.state), ...patch });
       rec.pending = encodeState({ ...decodeState(rec.pending), ...patch });
-      await store.set(instance, rec);
+      await scope.set(instance, rec);
       return stateResult(rec, instance);
     });
   }
 
-  function registerStateTools(server: McpServer, store: StateStore): void {
+  function registerStateTools(server: McpServer, scope: Scope): void {
     server.registerTool(
       COMM_TOOL,
       {
@@ -315,7 +383,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
         } as any),
         _meta: { ui: { visibility: ["app"] } },
       },
-      async (args: CommToolArgs) => handleComm(store, args),
+      async (args: CommToolArgs) => handleComm(scope, args),
     );
     server.registerTool(
       GET_STATE_TOOL,
@@ -330,7 +398,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
         } as any),
         annotations: { readOnlyHint: true },
       },
-      async ({ instance }: { instance: string }) => getState(store, instance),
+      async ({ instance }: { instance: string }) => getState(scope, instance),
     );
     server.registerTool(
       SET_STATE_TOOL,
@@ -349,13 +417,15 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
         } as any),
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       },
-      async ({ instance, state }: { instance: string; state: Record<string, unknown> }) => setState(store, instance, state),
+      async ({ instance, state }: { instance: string; state: Record<string, unknown> }) => setState(scope, instance, state),
     );
   }
 
-  function createServer(): McpServer {
+  /** `ctx`: the HTTP request context (`createMcpHandler` passes it); omitted for stdio and other connections. */
+  function createServer(ctx?: McpRequestContext): McpServer {
     const server = new McpServer({ name: options.name ?? "anymcpapp", version: VERSION });
-    if (store) registerStateTools(server, store);
+    const scope = store ? scoped(store, options.scope?.(ctx) ?? defaultScope(ctx)) : null;
+    if (scope) registerStateTools(server, scope);
     for (const w of widgets) {
       const uri = `ui://anymcpapp/${w.name}.html`;
       const description =
@@ -374,7 +444,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
           inputSchema: fromJsonSchema<Record<string, unknown>>((w.inputSchema ?? ANY_OBJECT_SCHEMA) as any),
           _meta: { ui: { resourceUri: uri }, "ui/resourceUri": uri },
         },
-        async (args: Record<string, unknown>) => render(w, args ?? {}),
+        async (args: Record<string, unknown>) => render(w, args ?? {}, scope),
       );
       server.registerResource(`${w.name} view`, uri, { mimeType: RESOURCE_MIME_TYPE }, async () => ({
         contents: [
@@ -390,7 +460,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
     return server;
   }
 
-  const mcpHandler = createMcpHandler(() => createServer());
+  const mcpHandler = createMcpHandler((ctx) => createServer(ctx));
   const allowed = options.allowedHosts?.map((h) => h.toLowerCase());
 
   return {

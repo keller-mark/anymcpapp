@@ -5,6 +5,7 @@
  */
 import { parseArgs } from "node:util";
 import { createAnyMcpApp, VERSION } from "./server.ts";
+import { memoryStore } from "./state.ts";
 import { loadWidgets, readRuntimeJs, serveHttp, serveStdio } from "./node.ts";
 import { bundleWidgets } from "./bundle.ts";
 import { exportStatic } from "./static.ts";
@@ -13,10 +14,11 @@ const USAGE = `Usage: anymcpapp [options] <widget...>
        anymcpapp static [--out <dir>] [--base-url <url>] <widget...>
        anymcpapp bundle [--out <file>] <widget...>
 
-Serve anywidget front-end modules (AFM) as MCP Apps. The server keeps each displayed
-widget's state in memory, so the model can read and change it on any host
-(anymcpapp_get_state / anymcpapp_set_state); --stateless turns that off. For widgets that
-need Python (validators, observers, @anywidget.experimental.command), use the Python
+Serve anywidget front-end modules (AFM) as MCP Apps. Stateless by default: widget state
+lives in the view, and to change a displayed widget the model calls the widget tool again,
+which displays a new copy (or uses the view's own tools, on hosts that list them). --state
+keeps state on the server so the model can change displayed widgets in place. For widgets
+that need Python (validators, observers, @anywidget.experimental.command), use the Python
 server: uvx anymcpapp <module:Class>.
 
 Widgets:
@@ -38,9 +40,10 @@ Options:
   --port <port>          HTTP port (default 3001)
   --public-url <url>     URL browsers use to reach this server (serves widget assets by URL)
   --name <name>          server name (default "anymcpapp")
-  --stateless            keep no widget state on the server (frontend-only: the model can
-                         change a displayed widget only on hosts with app-provided tools)
-  --sync-interval <ms>   how often views poll for the model's changes (default 2000; 0: never)
+  --state                keep displayed widgets' state in this process's memory, so the
+                         model can change them in place (anymcpapp_get_state/_set_state);
+                         views then poll the server
+  --sync-interval <ms>   with --state: how often views poll (default 2000; 0: never)
   --out <path>           static: output directory (default site);
                          bundle: output file (default widgets.generated.js)
   --base-url <url>       static: where the files will be served (for the printed config)
@@ -68,7 +71,7 @@ async function main() {
       port: { type: "string", default: process.env.PORT ?? "3001" },
       "public-url": { type: "string", default: process.env.PUBLIC_URL },
       name: { type: "string" },
-      stateless: { type: "boolean", default: false },
+      state: { type: "boolean", default: false },
       "sync-interval": { type: "string" },
       out: { type: "string" },
       force: { type: "boolean", default: false },
@@ -112,7 +115,7 @@ async function main() {
     name: values.name ?? "anymcpapp",
     publicUrl,
     allowedHosts: values.host === "0.0.0.0" ? undefined : allowedHosts,
-    state: values.stateless ? false : undefined,
+    state: values.state ? memoryStore() : false,
     syncIntervalMs: values["sync-interval"] === undefined ? undefined : Number(values["sync-interval"]),
   });
 
