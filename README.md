@@ -3,7 +3,7 @@
 **Goal**: ES modules that follow the [Anywidget Front-end Module (AFM)](https://github.com/manzt/anywidget/blob/main/paper/paper.md#a-standard-for-widget-front-end-modules)
 specification (`export default { initialize, render }`) should be usable as [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) with minimal extra work.
 
-**Why**: Development of MCP Apps currently involves a lot of boilerplate setup code and security considerations. There may already be an Anywidget for your use case. The AFM spec satisfies most of what you want when developing an MCP App, in terms of state management and I/O.
+**Why**: Development of MCP Apps currently involves a lot of boilerplate setup code and security considerations. There may already be an Anywidget for your use case. The AFM spec satisfies most of what you want when developing an MCP App, in terms of state management and I/O. There is a reason that galleries of MCP App examples are eerily reminiscent of showcases of Anywidgets.
 
 ## Citation
 
