@@ -589,3 +589,41 @@ To make every cell a single command:
   - `scaffold` from a `.js` file and from a URL.
   - The hosted ESM was served from a separate local CORS origin.
   - 22 Python tests (5 new in `test_synth.py`).
+
+## 14. One-click installs: MCP Bundles (.mcpb) for the stdio scenarios (2026-12-09)
+
+`uv run mcpb/build.py {node|python} <widget...>` writes a `.mcpb` (a zip with `manifest.json` at
+the root) that Claude Desktop installs on double-click. It follows the `serverless/scaffold.py`
+pattern: a uv script, Jinja templates for the code files (`mcpb/templates/{node,python}`), and
+`load_widgets` / `widget_files` reused from `scaffold.py`. The manifest is built as a dict.
+
+- **node** (stdio · npx), manifest 0.3, `server.type = "node"`:
+  - The widgets are rendered to `widgets.generated.js` (sources inlined) plus an entry that calls
+    `serveStdio(createAnyMcpApp(...))`. esbuild bundles both with `js/dist` into one ESM file,
+    `server/index.mjs` (1.6 MB, 335 KB zipped; a `require` banner for CJS deps).
+  - The bundle has no `node_modules` and needs no install: Claude Desktop runs it with its
+    built-in Node.js.
+  - `tools` lists the widgets.
+  - Python classes are rejected with a pointer to `export`.
+- **python** (stdio · Python), manifest 0.4, `server.type = "uv"` (experimental in MCPB):
+  - `"python"` bundles must vendor site-packages, and MCPB's own docs say that can't portably
+    include compiled deps such as pydantic, which mcp needs. So we use `uv`: the bundle has a
+    `pyproject.toml` (`[tool.uv] package = false`; anymcpapp's deps plus `--with`), and the host
+    runs `uv run --directory ${__dirname} server/main.py`.
+  - anymcpapp (with the built view runtime) is vendored under `server/`, since it's not on PyPI yet.
+  - `script.py:Class` scripts are copied in; `--include` adds the modules they import.
+    `module:Class` needs `--with <package>`.
+  - Manifest/ESM specs are normalized into `server/widgets/` and served as a directory.
+  - `tools_generated: true` when classes are involved, because tool names are only known after
+    import.
+- **Verified** (`mcpb/test_build.py`, 3 tests; also by hand):
+  - Both manifests pass `npx @anthropic-ai/mcpb validate`.
+  - Both servers ran from the unzipped bundle over stdio in a clean directory, exactly as their
+    `mcp_config` says (`js/scripts/check-stdio.mjs`).
+  - Node: Node 24 and Node 20.
+  - Python: `uv run --directory` resolved 51 packages from PyPI; class and manifest widgets both
+    served with `backend=true`.
+- **Not verified**: installing by double-click in Claude Desktop itself, including whether the
+  installed version supports manifest 0.4 `uv` bundles. Bundles are unsigned (`mcpb sign` can sign
+  them).
+

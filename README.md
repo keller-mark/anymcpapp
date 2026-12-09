@@ -31,7 +31,7 @@ Python script with a widget class, or an anymcpapp manifest.
 
 > **Not published yet:** neither `anymcpapp` package is on npm or PyPI. From a checkout, use
 > `node js/dist/cli.js` in place of `npx anymcpapp`, and `uv run --project python anymcpapp` in
-> place of `uvx anymcpapp` (see [Development](#development)).
+> place of `uvx anymcpapp` (see [`dev-docs/README.md`](dev-docs/README.md#development)).
 
 ### Scenarios
 
@@ -80,6 +80,22 @@ claude mcp add my-widgets -- npx -y anymcpapp /abs/path/counter.widget.json     
   (`https://you.github.io/repo/widgets.json`), which work for every user unchanged.
 - Needs Node.js 20 or newer.
 
+**One-click install (`.mcpb`).** Package the widgets as an [MCP Bundle](https://github.com/anthropics/mcpb)
+that users double-click (or drag into Claude Desktop → Settings → Extensions). No config editing,
+and nothing to install: the frontend-only server is bundled into one file, and Claude Desktop runs it
+with its built-in Node.js. From a clone of this repository, after building `js/`:
+
+```sh
+uv run mcpb/build.py node ./widget.js                                   # ESM string, saved as a file
+uv run mcpb/build.py node https://you.github.io/my-widget/widget.js     # hosted ESM
+uvx anymcpapp export my_widgets.py:Counter --out widgets                # Python class (behaviour dropped)
+uv run mcpb/build.py node ./widgets
+uv run mcpb/build.py node counter.widget.json                           # manifest
+```
+
+This writes `anymcpapp-<widget>.mcpb`. Options: `--out FILE`, `--name`, `--display-name`,
+`--description`, `--author`, `--version`, `--icon icon.png`. Local sources are inlined; URLs stay URLs.
+
 </details>
 
 <details>
@@ -123,6 +139,23 @@ claude mcp add my-widgets -- uvx anymcpapp --stdio /abs/path/my_widgets.py:Count
 
 The Python server runs on the user's machine and keeps each displayed widget's state in memory
 for the session.
+
+**One-click install (`.mcpb`).** The Python server as an [MCP Bundle](https://github.com/anthropics/mcpb)
+of type `uv`. Claude Desktop installs Python and the bundle's dependencies with uv, so users
+don't. anymcpapp is vendored into the bundle. From a clone of this repository, after building `js/`:
+
+```sh
+uv run mcpb/build.py python ./widget.js
+uv run mcpb/build.py python https://you.github.io/my-widget/widget.js
+uv run mcpb/build.py python my_widgets.py:Counter --with numpy --include helpers.py
+uv run mcpb/build.py python counter.widget.json
+```
+
+- `--with PKG` adds a dependency (repeatable), such as a package your widget imports or the package
+  that provides a `package.module:Class` widget.
+- `--include PATH` bundles extra files or directories next to the script, such as modules it imports.
+- `uv`-type bundles are experimental in MCPB (manifest 0.4), so check that your Claude Desktop
+  version installs them.
 
 </details>
 
@@ -459,29 +492,10 @@ user's changes into the model's context.
 - App-provided tools come from the MCP Apps draft spec. Hosts don't advertise support, so the
   model is told to use them "if your client lists them".
 
-## Repository layout
-
-| path | what |
-|---|---|
-| `js/` | npm package `anymcpapp`: the view runtime (AnyModel over the MCP Apps bridge, AFM lifecycle, CSP-aware ESM loader), the stateless frontend-only MCP server, and the `npx anymcpapp` CLI. `pnpm run build` also copies the runtime into the Python package. |
-| `python/` | PyPI package `anymcpapp`: the opt-in Python server (FastMCP) that hosts anywidget classes, and `anymcpapp export`. |
-| `examples/` | example widgets (`demo_widgets.py`) and their frontend-only export (`exported/`). |
-| `serverless/` | `scaffold.py` (uv script) and the Jinja `templates/` it renders into deployable serverless projects. |
-| `e2e/` | end-to-end tests: `run.py` (npx, static-site and Python servers + runtime in Chromium/Firefox/WebKit under Claude's and the spec's CSP) and `serverless/run.sh` (every scaffold target in its platform's local runtime). |
-| `probe/` | the CSP probe MCP App used to measure host sandboxes (see `DESIGN.md` §6-7). |
-| `DESIGN.md` | strategy, findings, and protocol notes. |
-
 ## Development
 
-```sh
-nvm use                                   # Node 24 (the CLI needs Node >= 20)
-(cd js && pnpm install && pnpm run build && pnpm run test && pnpm run typecheck)
-(cd python && uv run pytest)
-uv run -p 3.12 --with jinja2 --with pytest pytest serverless   # scaffold templates
-NODE=$(nvm which 24) uv run -p 3.12 e2e/run.py   # needs the JS build
-PATH="$(dirname "$(nvm which 24)"):$PATH" e2e/serverless/run.sh   # scaffold + run every serverless target locally
-node js/scripts/check-endpoint.mjs https://<deployment>/mcp       # smoke-test a real deployment
-```
+See [`dev-docs/README.md`](dev-docs/README.md) for the repository layout, how to build and test,
+and how to publish to npm and PyPI. Design notes are in [`dev-docs/DESIGN.md`](dev-docs/DESIGN.md).
 
 ## Citation
 

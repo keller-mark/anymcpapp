@@ -1,0 +1,19 @@
+"""Entry point of the {{ name }} bundle: the anymcpapp Python server over stdio.
+
+Run by the host as `uv run --directory <bundle> server/main.py`; uv installs pyproject.toml's
+dependencies. anymcpapp itself is vendored next to this file.
+"""
+
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+from anymcpapp.__main__ import main  # noqa: E402
+
+# Bundled files are relative to this directory; URLs and module:Class references are used as-is.
+LOCAL = {{ local_specs | json }}
+OTHER = {{ other_specs | json }}
+
+main(["serve", "--stdio", "--name", {{ name | json }}, *[os.path.join(HERE, s) for s in LOCAL], *OTHER])

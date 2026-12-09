@@ -1,0 +1,7 @@
+// Entry point bundled by esbuild into server/index.mjs: the frontend-only anymcpapp server over stdio.
+import { createAnyMcpApp } from {{ dist_index | json }};
+import runtimeJs from {{ dist_runtime | json }};
+import { serveStdio } from {{ dist_node | json }};
+import { widgets } from "./widgets.generated.js";
+
+await serveStdio(createAnyMcpApp(widgets, { runtimeJs, name: {{ name | json }} }));

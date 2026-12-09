@@ -6,3 +6,4 @@ python/src/anymcpapp/static/anymcpapp.js
 .venv/
 *.tgz
 python/dist/
+*.mcpb
