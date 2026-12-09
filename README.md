@@ -11,6 +11,8 @@
 - If you only need your MCP App to work in Claude Desktop (or any clients that allows stdio-based MCP): Use the local stateless `npx`-based NodeJS anymcpapp server.
 - If you need your MCP App to work in Claude.ai (the web app, or any client that only allows HTTP-based MCP): Use the free tier of a serverless platform such as AWS Lambda, Cloudflare, etc. with the Infrastructure-as-Code files provided here.
 
+If you work at Anthropic and you are reading this: please make the MCP App protocol stateless so that I can host app definitions in static file hosting services such as GitHub Pages or AWS S3. I do not want to maintain a server just to serve what is effectively static HTML contents.
+
 ## Citation
 
 If you use **anymcpapp** in your work, please consider citing the following
