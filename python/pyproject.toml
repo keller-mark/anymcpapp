@@ -1,0 +1,30 @@
+[project]
+name = "anymcpapp"
+version = "0.1.0"
+description = "Serve anywidget front-end modules (AFM) as MCP Apps"
+readme = "README.md"
+authors = [
+    { email = "7525285+keller-mark@users.noreply.github.com" }
+]
+requires-python = ">=3.10"
+dependencies = [
+    "anywidget>=0.9",
+    "mcp>=1.26,<2",
+    "starlette>=0.46",
+    "uvicorn>=0.34",
+]
+
+[project.scripts]
+anymcpapp = "anymcpapp.__main__:main"
+
+[build-system]
+requires = ["uv_build>=0.12.22,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

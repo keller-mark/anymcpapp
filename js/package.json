@@ -1,0 +1,57 @@
+{
+  "name": "anymcpapp",
+  "version": "0.1.0",
+  "description": "Serve anywidget front-end modules (AFM) as MCP Apps",
+  "scripts": {
+    "build": "node scripts/build.mjs && tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "pnpm run build"
+  },
+  "license": "MIT",
+  "packageManager": "pnpm@10.32.1",
+  "devDependencies": {
+    "@anywidget/types": "^0.4.0",
+    "@modelcontextprotocol/client": "^2.5.0",
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@types/node": "^26.6.11",
+    "es-module-lexer": "^3.0.5",
+    "esbuild": "^0.28.2",
+    "happy-dom": "^21.0.4",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.5.0"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/types/server/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/types/server/node.d.ts",
+      "default": "./dist/node.js"
+    },
+    "./adapters": {
+      "types": "./dist/types/server/adapters.d.ts",
+      "default": "./dist/adapters.js"
+    },
+    "./runtime-source": {
+      "types": "./dist/runtime-source.d.ts",
+      "default": "./dist/runtime-source.js"
+    },
+    "./runtime.js": "./dist/anymcpapp.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "anymcpapp": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ]
+}

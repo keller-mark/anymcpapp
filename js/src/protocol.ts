@@ -1,0 +1,69 @@
+/**
+ * Wire protocol between the anymcpapp view runtime and an anymcpapp MCP server.
+ * Mirrored in python/src/anymcpapp/_protocol.py. Bump PROTOCOL_VERSION on breaking changes.
+ *
+ * The comm messages deliberately reuse the Jupyter widget comm message shapes
+ * ({method: "update", state, buffer_paths} / {method: "custom", content}) so the server
+ * can feed them to a real ipywidgets/anywidget instance unchanged.
+ */
+
+export const PROTOCOL_VERSION = 1;
+
+/** Key under which a widget tool result's `structuredContent` carries the payload. */
+export const RESULT_KEY = "anymcpapp";
+
+/** App-only tool the runtime calls to deliver comm messages to the server. */
+export const COMM_TOOL = "anymcpapp_comm";
+
+/** Where to load a widget's ESM or CSS from. */
+export type Source = { url: string } | { text: string };
+
+/** Binary parts of a state object, Jupyter-style: paths into the state + base64 payloads. */
+export interface EncodedBuffers {
+  buffer_paths: (string | number)[][];
+  buffers: string[]; // base64
+}
+
+/** `structuredContent[RESULT_KEY]` of a widget tool result. */
+export interface WidgetPayload extends EncodedBuffers {
+  version: number;
+  widget: string;
+  instance: string;
+  esm: Source;
+  css?: Source | null;
+  state: Record<string, unknown>;
+  /** Mirror widget state into the model's context via ui/update-model-context. */
+  model_context?: boolean;
+  /**
+   * Whether a server-side widget instance backs this view (the Python server). `false` (frontend-only,
+   * the default for the stateless npx server): state lives in the view, `save_changes()` only updates
+   * the model context, and `model.send()` / `experimental.invoke()` are unavailable.
+   * Omitted is treated as `true` for compatibility with protocol-1 Python servers.
+   */
+  backend?: boolean;
+}
+
+export type CommData =
+  | { method: "update"; state: Record<string, unknown>; buffer_paths?: (string | number)[][] }
+  | { method: "echo_update"; state: Record<string, unknown>; buffer_paths?: (string | number)[][] }
+  | { method: "custom"; content: unknown };
+
+export interface CommMessage {
+  data: CommData;
+  buffers: string[]; // base64
+}
+
+/** Arguments of COMM_TOOL. */
+export interface CommToolArgs {
+  instance: string;
+  message: CommMessage;
+  /** Sent when retrying after the server lost the instance (restart, other replica). */
+  restore?: { widget: string; state: Record<string, unknown> } & EncodedBuffers;
+}
+
+/** `structuredContent` of a COMM_TOOL result: messages the widget sent back. */
+export interface CommToolResult {
+  messages: CommMessage[];
+  /** Set when the server did not know the instance and no restore was given. */
+  unknown_instance?: boolean;
+}
