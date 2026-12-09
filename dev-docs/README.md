@@ -12,7 +12,6 @@ Usage docs are in the [main README](../README.md).
 | `mcpb/` | `build.py` (uv script) and the Jinja `templates/` it renders into double-clickable `.mcpb` bundles (Node or Python server). |
 | `serverless/` | `scaffold.py` (uv script) and the Jinja `templates/` it renders into deployable serverless projects. |
 | `e2e/` | end-to-end tests: `run.py` (npx, static-site and Python servers + runtime in Chromium/Firefox/WebKit under Claude's and the spec's CSP) and `serverless/run.sh` (every scaffold target in its platform's local runtime). |
-| `dev-docs/` | this file and [`DESIGN.md`](DESIGN.md). |
 
 ## Development
 
