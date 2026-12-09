@@ -24,7 +24,7 @@ For each (browser x CSP profile x asset delivery):
 Profiles: "claude" = the policy observed on Claude.ai (DESIGN.md §7); "spec" = the spec's strict policy.
 
     uv run e2e/run.py                                  # build the JS first: (cd js && pnpm run build)
-    NODE=$(nvm which 24) uv run e2e/run.py              # if the default `node` is older than 20
+    NODE=/path/to/node uv run e2e/run.py               # if the `node` on PATH is older than 20
     uv run e2e/run.py --browsers chromium --profiles spec --delivery inline
 """
 

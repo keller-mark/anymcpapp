@@ -18,14 +18,16 @@ findings, and protocol notes.
 
 ## Development
 
+Requires Node.js 24 or later (with pnpm) and [uv](https://docs.astral.sh/uv/). The commands
+below use whichever `node` is first on your `PATH`.
+
 ```sh
-nvm use                                   # Node 24 (the CLI needs Node >= 20)
 (cd js && pnpm install && pnpm run build && pnpm run test && pnpm run typecheck)
 (cd python && uv run pytest)
 uv run -p 3.12 --with jinja2 --with pytest pytest serverless   # scaffold templates
-NODE=$(nvm which 24) uv run -p 3.12 --with jinja2 --with pytest pytest mcpb   # build + run .mcpb bundles
-NODE=$(nvm which 24) uv run -p 3.12 e2e/run.py   # needs the JS build
-PATH="$(dirname "$(nvm which 24)"):$PATH" e2e/serverless/run.sh   # scaffold + run every serverless target locally
+uv run -p 3.12 --with jinja2 --with pytest pytest mcpb   # build + run .mcpb bundles
+uv run -p 3.12 e2e/run.py   # needs the JS build
+e2e/serverless/run.sh   # scaffold + run every serverless target locally
 node js/scripts/check-endpoint.mjs https://<deployment>/mcp       # smoke-test a real deployment
 node js/scripts/check-stdio.mjs -- node unpacked-bundle/server/index.mjs   # smoke-test a stdio server
 ```

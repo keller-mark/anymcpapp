@@ -2,7 +2,7 @@
 # Scaffold every serverless target from the examples, install it against the packed anymcpapp
 # tarball, run it in the platform's local runtime/emulator, and smoke-test the MCP endpoint.
 #
-#   PATH="$(dirname "$(nvm which 24)"):$PATH" e2e/serverless/run.sh [target...]
+#   e2e/serverless/run.sh [target...]
 #
 # Needs Node >= 22.12 (wrangler) and uv (scaffold.py, and SAM CLI via uvx). Nothing is deployed and no accounts
 # are needed. Vercel is checked with `vercel build` + its built handlers (vercel dev needs a

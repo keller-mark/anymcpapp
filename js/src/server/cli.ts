@@ -53,7 +53,7 @@ Examples:
 async function main() {
   const major = Number(process.versions.node.split(".")[0]);
   if (major < 20) {
-    throw new Error(`Node.js >= 20 is required (found ${process.versions.node}). With nvm: nvm install 22 && nvm use 22`);
+    throw new Error(`Node.js >= 20 is required (found ${process.versions.node}).`);
   }
   const { values, positionals } = parseArgs({
     allowPositionals: true,
