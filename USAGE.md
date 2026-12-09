@@ -189,7 +189,9 @@ npx wrangler login && npm run deploy                            # → https://an
 ```
 
 Options: `--out DIR` (default `anymcpapp-<target>`), `--name NAME` (default
-`anymcpapp-<first widget>`), `--anymcpapp SPEC` (npm version of the dependency), `--force`.
+`anymcpapp-<first widget>`), `--anymcpapp SPEC` (npm version of the dependency), `--force`, and
+the opt-ins below: `--state` (server-side state) and `--push` (state plus WebSocket push;
+`cloudflare` and `deno` only).
 To change what gets generated, or to add a platform, edit or add a directory of `*.jinja` files
 under `serverless/templates/`. Each file renders to the same path minus `.jinja`, and
 `_common/` holds the files every target shares.
@@ -222,8 +224,21 @@ try it at http://127.0.0.1:3001/mcp. By default the endpoint is stateless and on
 arguments, so it's safe to leave public. Anyone with the URL can use your quota, though, so set a
 budget alert on AWS and GCP.
 
-**Opt-in server-side state on serverless.** Pass `state` in `src/app.js` to let the model change
-displayed widgets in place (see [Changing a displayed widget](#changing-a-displayed-widget)).
+**Opt-in server-side state on serverless.** Scaffold with `--state` (or pass `state` in
+`src/app.js` yourself) to let the model change displayed widgets in place (see
+[Changing a displayed widget](#changing-a-displayed-widget)):
+
+```sh
+uv run serverless/scaffold.py cloudflare counter.widget.json --state
+```
+
+- On `cloudflare`, state lives in SQLite-backed Durable Objects (on Workers Free):
+  `durableObjectStore(env.ANYMCPAPP)` in `src/app.js`, the `AnyMcpAppDurableObject` class exported
+  from `src/worker.js`, and its binding and migration in `wrangler.jsonc`. There's nothing to create
+  by hand: `npm run deploy` provisions it. Each instance's record is in its own object, consistent
+  across the Worker's isolates, and deleted 7 days after its last change.
+- On the other targets, `src/app.js` uses `memoryStore()`.
+
 `memoryStore()` keeps state in each function instance's own memory. A view that reaches an
 instance that doesn't know it restores itself there, so the user's changes are never lost. But the
 model's `anymcpapp_set_state` fails with "unknown widget instance" when it lands on an instance
@@ -233,11 +248,10 @@ there it never does. For reliable set_state, pass a shared store:
 
 ```ts
 import { createAnyMcpApp, keyValueStore } from "anymcpapp";
-import { env } from "cloudflare:workers";
 
-// Cloudflare KV fits directly (bind a namespace as ANYMCPAPP_STATE in wrangler.jsonc).
-const app = createAnyMcpApp(widgets, { runtimeJs, state: keyValueStore(env.ANYMCPAPP_STATE) });
-// Anything else: wrap it as { get(key) -> string | null, put(key, value, { expirationTtl }) }.
+// Any key-value store with expiry: Cloudflare KV fits directly (`keyValueStore(env.MY_KV)`);
+// wrap others as { get(key) -> string | null, put(key, value, { expirationTtl }) }.
+const app = createAnyMcpApp(widgets, { runtimeJs, state: keyValueStore(kv) });
 ```
 
 **Who can reach stored state.** Every record is scoped to the caller that displayed the widget.
@@ -253,8 +267,66 @@ lands in its own scope:
 Store keys are `<hash of scope>:<instance id>`, so one shared store can serve every user.
 
 Costs of opting in: each user change writes the store once, and each visible widget calls the
-endpoint every 2-30 s (see `syncIntervalMs`). Check that against your store's free-tier limits (Cloudflare KV Free: 1,000
-writes/day).
+endpoint every 2-30 s (see `syncIntervalMs`). Check that against your platform's and store's
+free-tier limits. On Cloudflare, Durable Objects Free allows 100,000 requests/day; a user change
+takes about two, and so does each poll. KV Free allows only 1,000 writes/day.
+
+**Opt-in WebSocket push instead of polling.** On platforms whose free tier serves WebSockets
+(`cloudflare` and `deno`), scaffold with `--push` (implies `--state`), or pass a push hub as `push`
+next to `state` yourself:
+
+```sh
+uv run serverless/scaffold.py cloudflare counter.widget.json --push
+```
+
+Each displayed view then holds a socket open and makes
+no requests until the model calls `anymcpapp_set_state`. The server then rings the view's socket,
+and the view fetches the change with one `anymcpapp_comm` call, as a poll would. Only the word
+`"sync"` goes over the socket; state still goes through the host, scoped as above. The socket URL
+holds a hash of the instance's scoped key, not the instance id.
+
+- **Cloudflare Workers** (Durable Objects, available on Workers Free): one object per displayed
+  widget holds its socket. It hibernates while idle, so an idle object isn't billed for duration,
+  and the view's 30 s pings are answered without waking it. `--push` generates this (the same
+  `AnyMcpAppDurableObject` class and binding as `--state`):
+
+  ```js
+  // src/app.js
+  import { createAnyMcpApp, durableObjectPushHub, durableObjectStore } from "anymcpapp";
+  import { env } from "cloudflare:workers";
+  export const app = createAnyMcpApp(widgets, {
+    runtimeJs,
+    state: durableObjectStore(env.ANYMCPAPP),
+    push: durableObjectPushHub(env.ANYMCPAPP),
+  });
+
+  // src/worker.js: also export the Durable Object class
+  export { AnyMcpAppDurableObject } from "anymcpapp";
+  ```
+
+  ```jsonc
+  // wrangler.jsonc
+  "durable_objects": { "bindings": [{ "name": "ANYMCPAPP", "class_name": "AnyMcpAppDurableObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AnyMcpAppDurableObject"] }]
+  ```
+
+- **Deno Deploy**: `--push` generates `state: memoryStore(), push: memoryPushHub()`. Sockets live in the isolate that accepted them, and
+  notifications reach the other isolates through Deno Deploy's app-wide `BroadcastChannel`.
+- **Anything else that can turn a `Request` into a WebSocket**:
+  `memoryPushHub({ upgrade: (req) => ({ socket, response }) })` (one process, or relay
+  notifications with `broadcastChannel`). Or implement `PushHub` (`accept(request, channel)`,
+  `notify(channel)`) on your platform's pub/sub.
+- Not available on Vercel, Netlify, AWS Lambda Function URLs or Cloud Run functions: their
+  functions can't hold WebSockets, so `scaffold.py` refuses `--push` there. Use `--state`; views
+  there keep polling.
+
+Views connect to `<base>/anymcpapp/push/<channel>`, where `<base>` is `publicUrl` or else the URL
+the request came in on, minus `/mcp`. The widget's CSP allows that `wss://` origin. A view polls
+(`syncIntervalMs`) whenever its socket is down: if it can't connect (a host CSP that blocks it, a
+proxy without WebSockets), while it reconnects, and for good after 5 failures in a row. Costs per
+`anymcpapp_set_state`: one hub notification (on Cloudflare, one Durable Object request; Workers
+Free allows 100,000 a day) plus the view's sync. Smoke-test a deployment with
+`node js/scripts/check-push.mjs https://<deployment>/mcp <widget> '{"key": value}'`.
 
 To write your own entry point, the library is platform-neutral (web `Request`/`Response`):
 
@@ -557,7 +629,7 @@ How the model changes a widget that's already in the chat depends on the server 
 | Server | Host lists app-provided tools | Host doesn't (e.g. Claude, 2026-12) |
 |---|---|---|
 | npx / serverless (default, stateless) | in place: `<widget>_set_state` | **re-render**: the model calls the widget tool again with the full state |
-| npx / serverless with `--state` / `state` | in place | in place: `anymcpapp_set_state`, views poll |
+| npx / serverless with `--state` / `state` | in place | in place: `anymcpapp_set_state`, views poll (or, with `push`, get a WebSocket ring) |
 | Python | in place | in place: `anymcpapp_set_state`, views poll |
 
 **Default npx behavior: re-render to update.** The npx server keeps no state, so a later tool call
@@ -576,7 +648,9 @@ calls, and a serverless deployment only runs when the model calls a tool.
 - The server also offers `anymcpapp_get_state` / `anymcpapp_set_state`. The model passes the
   instance id from the widget tool's result and only the keys to change.
 - The view sends the user's changes to the server and polls it for the model's (every 2 s while
-  visible, backing off to 30 s). It updates within seconds.
+  visible, backing off to 30 s). It updates within seconds. On Cloudflare Workers and Deno Deploy
+  you can opt in to WebSocket push instead, so views make no requests until the model changes
+  something (see "Opt-in WebSocket push" in the serverless scenario).
 - Costs: one store write per user change, plus a request per poll. On serverless, mind free-tier
   limits and use a shared store (see the serverless scenario).
 - Stored state is scoped to the connection or user that displayed the widget (same section).

@@ -12,7 +12,8 @@
  * Opt-in (`state: memoryStore()` / `keyValueStore(...)`, CLI `--state`): the server keeps each
  * displayed widget's state in a `StateStore`, so the model can read and change it on any host with
  * `anymcpapp_get_state` / `anymcpapp_set_state`, the same tools as the Python server. The view
- * reports its changes over `anymcpapp_comm` and polls it for the model's.
+ * reports its changes over `anymcpapp_comm` and polls it for the model's, or, with a `PushHub`
+ * (`push`), holds a WebSocket open and syncs when the server rings it.
  *
  * Stored state is scoped: every record lives under the scope of the connection that displayed it
  * (see `AnyMcpAppOptions.scope`), and a caller in another scope cannot read, change, or restore
@@ -33,6 +34,7 @@ import {
 } from "../protocol.ts";
 import { GET_STATE_TOOL, SET_STATE_TOOL, resultText, toolDescriptionSuffix, validatePatch } from "../describe.ts";
 import { decodeState, describeEncoded, encodeState, type InstanceRecord, type StateStore } from "./state.ts";
+import { PUSH_CHANNEL, type PushHub } from "./push.ts";
 import {
   ANY_OBJECT_SCHEMA,
   DEFAULT_CDNS,
@@ -79,6 +81,15 @@ export interface AnyMcpAppOptions {
   state?: StateStore | false;
   /** How often the view polls for the model's changes (ms), backing off when idle. 0: never. Default 2000. */
   syncIntervalMs?: number;
+  /**
+   * Opt-in (needs `state`): push the model's changes to views over a WebSocket instead of having
+   * them poll. `durableObjectPushHub(env.ANYMCPAPP)` on Cloudflare Workers, `memoryPushHub()`
+   * on Deno Deploy. Views connect to `<base>/anymcpapp/push/<channel>`, where `<base>` is
+   * `publicUrl` or else the URL of the HTTP request that displayed the widget, minus its trailing
+   * `/mcp` (stdio connections without `publicUrl` keep polling). A view whose socket fails or
+   * closes falls back to polling (`syncIntervalMs`) while it reconnects.
+   */
+  push?: PushHub | false;
   /**
    * Who may reach a stored widget. Each record is stored under the scope of the caller that
    * displayed it, and only callers with the same scope can read, change, or restore it. Return a
@@ -168,6 +179,25 @@ async function hashText(text: string): Promise<string> {
 }
 
 const ASSET_PREFIX = "/anymcpapp/assets/";
+const PUSH_PREFIX = "/anymcpapp/push/";
+
+/** Where views reach the HTTP endpoint: `publicUrl`, else the request URL minus its trailing `/mcp`. */
+function baseUrl(publicUrl: string | undefined, ctx: McpRequestContext | undefined): string | undefined {
+  if (publicUrl) return publicUrl;
+  const url = ctx?.requestInfo?.url;
+  if (!url) return undefined;
+  const { origin, pathname } = new URL(url);
+  return origin + pathname.replace(/\/+$/, "").replace(/\/mcp$/, "");
+}
+
+/** `http(s)://host/base` -> `ws(s)://host/base`. */
+const toWs = (url: string) => url.replace(/^http/, "ws");
+
+/** Push channel of a scoped store key: a hash, so the URL reveals neither the scope nor the key. */
+async function pushChannel(key: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`anymcpapp-push:${key}`));
+  return [...new Uint8Array(digest)].slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -204,6 +234,8 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
   const assets = new Map<string, { type: string; text: string }>();
   const store = options.state || null;
   const syncIntervalMs = options.syncIntervalMs ?? SYNC_INTERVAL_MS;
+  const push = options.push || null;
+  if (push && !store) throw new Error("`push` needs server-side state (`state`)");
   const byName = new Map<string, WidgetDefinition>();
   for (const w of widgets) {
     validateDefinition(w);
@@ -266,7 +298,12 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
     return assets.get(file);
   }
 
-  async function render(w: WidgetDefinition, args: Record<string, unknown>, scope: Scope | null): Promise<CallToolResult> {
+  async function render(
+    w: WidgetDefinition,
+    args: Record<string, unknown>,
+    scope: Scope | null,
+    base: string | undefined,
+  ): Promise<CallToolResult> {
     const state = { ...structuredClone(w.initialState ?? {}), ...schemaDefaults(w.inputSchema), ...args };
     const instance = crypto.randomUUID().replaceAll("-", "");
     const backend = scope !== null;
@@ -285,6 +322,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
       state_schema: w.inputSchema ?? ANY_OBJECT_SCHEMA,
     };
     if (backend) Object.assign(payload, { python: false, sync_interval_ms: syncIntervalMs });
+    if (scope && push && base) payload.push_url = `${toWs(base)}${PUSH_PREFIX}${await pushChannel(await scope.key(instance))}`;
     const summary = truncate(JSON.stringify(state));
     return {
       content: [{ type: "text", text: resultText(w.name, instance, summary, backend) }],
@@ -367,6 +405,14 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
       rec.state = encodeState({ ...decodeState(rec.state), ...patch });
       rec.pending = encodeState({ ...decodeState(rec.pending), ...patch });
       await scope.set(instance, rec);
+      if (push) {
+        // Best effort: a view that misses the ring still gets the change on its next sync.
+        try {
+          await push.notify(await pushChannel(await scope.key(instance)));
+        } catch (e) {
+          console.error("[anymcpapp] push notify failed", e);
+        }
+      }
       return stateResult(rec, instance);
     });
   }
@@ -425,6 +471,9 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
   function createServer(ctx?: McpRequestContext): McpServer {
     const server = new McpServer({ name: options.name ?? "anymcpapp", version: VERSION });
     const scope = store ? scoped(store, options.scope?.(ctx) ?? defaultScope(ctx)) : null;
+    const base = baseUrl(publicUrl, ctx);
+    // Views open their push socket at the base's ws(s) origin: the CSP must allow it.
+    const pushOrigin = push && base ? originOf(toWs(base)) : null;
     if (scope) registerStateTools(server, scope);
     for (const w of widgets) {
       const uri = `ui://anymcpapp/${w.name}.html`;
@@ -444,18 +493,15 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
           inputSchema: fromJsonSchema<Record<string, unknown>>((w.inputSchema ?? ANY_OBJECT_SCHEMA) as any),
           _meta: { ui: { resourceUri: uri }, "ui/resourceUri": uri },
         },
-        async (args: Record<string, unknown>) => render(w, args ?? {}, scope),
+        async (args: Record<string, unknown>) => render(w, args ?? {}, scope, base),
       );
-      server.registerResource(`${w.name} view`, uri, { mimeType: RESOURCE_MIME_TYPE }, async () => ({
-        contents: [
-          {
-            uri,
-            mimeType: RESOURCE_MIME_TYPE,
-            text: HTML(w.name, options.runtimeJs),
-            _meta: { ui: { csp: cspCache.get(w.name) ?? (await computeCsp(w)) } },
-          },
-        ],
-      }));
+      server.registerResource(`${w.name} view`, uri, { mimeType: RESOURCE_MIME_TYPE }, async () => {
+        let csp = cspCache.get(w.name) ?? (await computeCsp(w));
+        if (pushOrigin) csp = { ...csp, connectDomains: [...new Set([...csp.connectDomains, pushOrigin])].sort() };
+        return {
+          contents: [{ uri, mimeType: RESOURCE_MIME_TYPE, text: HTML(w.name, options.runtimeJs), _meta: { ui: { csp } } }],
+        };
+      });
     }
     return server;
   }
@@ -488,6 +534,15 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
             headers: { "Content-Type": asset.type, "Cache-Control": "public, max-age=31536000, immutable" },
           }),
         );
+      }
+      const pushAt = url.pathname.indexOf(PUSH_PREFIX);
+      if (pushAt >= 0) {
+        const channel = url.pathname.slice(pushAt + PUSH_PREFIX.length);
+        if (!push || !PUSH_CHANNEL.test(channel)) return withCors(new Response("not found", { status: 404 }));
+        if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+          return withCors(new Response("expected a WebSocket upgrade", { status: 426, headers: { Upgrade: "websocket" } }));
+        }
+        return push.accept(request, channel); // a 101 response: returned as is
       }
       if (url.pathname.replace(/\/+$/, "").endsWith("/mcp")) return withCors(await mcpHandler.fetch(request));
       return withCors(new Response("not found", { status: 404 }));

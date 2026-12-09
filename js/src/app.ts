@@ -4,7 +4,8 @@
  *   model.save_changes() / model.send()        -> app-only tool `anymcpapp_comm` on the server
  *   widget state                               -> ui/update-model-context (so the LLM can see it)
  *   app-provided tools <widget>_get/set_state  -> let the LLM read and change the live widget
- *   backend changes made by the model          -> periodic `sync` round trips (Python server)
+ *   backend changes made by the model          -> periodic `sync` round trips, or a `sync` when the
+ *                                                 server rings the view's push WebSocket
  *   host theme / style variables               -> document
  */
 import { applyDocumentTheme, applyHostFonts, applyHostStyleVariables } from "@modelcontextprotocol/ext-apps";
@@ -22,6 +23,13 @@ import {
   type WidgetPayload,
 } from "./protocol.ts";
 import { MountedWidget, resolveWidget } from "./widget.ts";
+
+/** Push socket messages (see `push_url` in protocol.ts). */
+const PUSH_PING = "ping";
+const PUSH_PONG = "pong";
+const PUSH_PING_MS = 30_000;
+/** Consecutive failed connections (never opened, or dropped) before the view sticks to polling. */
+const PUSH_MAX_FAILURES = 5;
 
 /** The subset of `App` from @modelcontextprotocol/ext-apps that the runtime uses (eases testing). */
 export interface AppLike {
@@ -95,6 +103,10 @@ export class AnyMcpAppRuntime {
   #loading: Promise<void> = Promise.resolve();
   #syncTimer: ReturnType<typeof setTimeout> | null = null;
   #syncDelay = 0;
+  #polling: object | null = null;
+  #socket: WebSocket | null = null;
+  #reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  #pingTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: RuntimeOptions) {
     this.#opts = { modelContextDebounceMs: 750, modelContextMaxChars: 8000, loadModule, ...options };
@@ -268,26 +280,96 @@ export class AnyMcpAppRuntime {
     throw new Error(`unknown tool ${name}`);
   }
 
-  /** Poll the backend for changes made outside the view (e.g. `anymcpapp_set_state`), backing off when idle. */
+  /**
+   * Pick up changes made outside the view (e.g. `anymcpapp_set_state`): over the server's push
+   * socket when it offers one, polling otherwise and whenever the socket is down.
+   */
   #startSync(payload: WidgetPayload, model: McpModel): void {
+    if (payload.push_url && typeof WebSocket !== "undefined") this.#startPush(payload.push_url, payload, model);
+    else this.#startPolling(payload, model);
+  }
+
+  /** Hold the push socket open, syncing on each ring; poll while it is down, give up after repeated failures. */
+  #startPush(url: string, payload: WidgetPayload, model: McpModel): void {
+    let failures = 0;
+    const connect = () => {
+      this.#reconnectTimer = null;
+      if (this.state.model !== model) return;
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(url);
+      } catch (e) {
+        console.warn("[anymcpapp] push socket unavailable, polling instead", e);
+        this.#startPolling(payload, model);
+        return;
+      }
+      this.#socket = ws;
+      ws.onopen = () => {
+        if (this.#socket !== ws) return;
+        failures = 0;
+        this.#stopPolling();
+        this.#pingTimer = setInterval(() => ws.send(PUSH_PING), PUSH_PING_MS);
+        void model.sync(); // anything that changed before we connected
+      };
+      ws.onmessage = (e) => {
+        if (this.#socket === ws && e.data !== PUSH_PONG) void model.sync();
+      };
+      ws.onclose = () => {
+        if (this.#socket !== ws) return; // closed by us
+        this.#socket = null;
+        this.#clearPing();
+        if (this.state.model !== model) return;
+        if (!this.#polling) this.#startPolling(payload, model);
+        failures += 1;
+        if (failures <= PUSH_MAX_FAILURES) this.#reconnectTimer = setTimeout(connect, Math.min(30_000, 1000 * 2 ** failures));
+        else console.warn("[anymcpapp] push socket keeps failing, polling instead");
+      };
+    };
+    connect();
+  }
+
+  #clearPing(): void {
+    if (this.#pingTimer) clearInterval(this.#pingTimer);
+    this.#pingTimer = null;
+  }
+
+  /** Poll the backend for changes made outside the view, backing off when idle. */
+  #startPolling(payload: WidgetPayload, model: McpModel): void {
     const base = payload.sync_interval_ms;
     if (!base || base <= 0) return;
     const max = Math.max(base, 30_000);
+    this.#stopPolling();
+    const run = {}; // this polling run; stopping (or restarting) polling replaces it
+    this.#polling = run;
     this.#syncDelay = base;
     const tick = async () => {
-      if (this.state.model !== model) return;
+      if (this.#polling !== run || this.state.model !== model) return;
       if (typeof document === "undefined" || document.visibilityState !== "hidden") {
         const changed = await model.sync();
         this.#syncDelay = changed ? base : Math.min(max, Math.round(this.#syncDelay * 1.5));
       }
-      if (this.state.model === model) this.#syncTimer = setTimeout(tick, this.#syncDelay);
+      // Stopped while that sync was in flight (teardown, or the push socket opened): stay stopped.
+      if (this.#polling === run && this.state.model === model) this.#syncTimer = setTimeout(tick, this.#syncDelay);
     };
     this.#syncTimer = setTimeout(tick, this.#syncDelay);
   }
 
-  #stopSync(): void {
+  #stopPolling(): void {
     if (this.#syncTimer) clearTimeout(this.#syncTimer);
     this.#syncTimer = null;
+    this.#polling = null;
+  }
+
+  #stopSync(): void {
+    this.#stopPolling();
+    if (this.#reconnectTimer) clearTimeout(this.#reconnectTimer);
+    this.#reconnectTimer = null;
+    this.#clearPing();
+    const ws = this.#socket;
+    this.#socket = null; // before close(), so its close handler ignores it
+    try {
+      ws?.close();
+    } catch {}
   }
 
   #scheduleModelContext(state: Record<string, unknown>): void {

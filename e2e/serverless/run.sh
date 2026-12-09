@@ -4,6 +4,10 @@
 #
 #   e2e/serverless/run.sh [target...]
 #
+# Targets: cloudflare aws vercel netlify deno gcp (stateless, the default scaffold), plus
+# cloudflare-push and deno-push (scaffolded with --push: server-side state + WebSocket push; checked
+# with check-endpoint.mjs and check-push.mjs).
+#
 # Needs Node >= 22.12 (wrangler) and uv (scaffold.py, and SAM CLI via uvx). Nothing is deployed and no accounts
 # are needed. Vercel is checked with `vercel build` + its built handlers (vercel dev needs a
 # login); AWS with `sam build` + the built bundle behind an emulated Function URL (sam local
@@ -13,9 +17,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/e2e/serverless"
 WORK="${WORK:-$(mktemp -d -t anymcpapp-serverless)}"
-TARGETS=("${@:-cloudflare aws vercel netlify deno gcp}")
+TARGETS=("${@:-cloudflare aws vercel netlify deno gcp cloudflare-push deno-push}")
 TARGETS=(${TARGETS[*]})
 CHECK="node $ROOT/js/scripts/check-endpoint.mjs"
+CHECK_PUSH="node $ROOT/js/scripts/check-push.mjs"
 PIDS=()
 cleanup() {
   for p in "${PIDS[@]:-}"; do
@@ -38,10 +43,20 @@ for t in "${TARGETS[@]}"; do
   echo "== $t"
   dir="$WORK/$t"
   rm -rf "$dir"
-  uv run -q "$ROOT/serverless/scaffold.py" "$t" "${WIDGETS[@]}" --out "$dir" --anymcpapp "file:$WORK/anymcpapp.tgz" >/dev/null
+  base="${t%-push}"
+  flags=(); [ "$base" = "$t" ] || flags=(--push)
+  uv run -q "$ROOT/serverless/scaffold.py" "$base" "${WIDGETS[@]}" --out "$dir" --anymcpapp "file:$WORK/anymcpapp.tgz" ${flags[@]+"${flags[@]}"} >/dev/null
   (cd "$dir" && npm install --no-audit --no-fund --loglevel=error && npm run widgets) >"$WORK/$t.install.log" 2>&1
   ok=1
   case "$t" in
+    cloudflare-push)
+      start "$WORK/$t.log" bash -c "cd '$dir' && exec npx wrangler dev --ip 127.0.0.1 --port 8787"
+      wait_http http://127.0.0.1:8787/ && $CHECK http://127.0.0.1:8787/mcp counter '{"count":2}' \
+        && $CHECK_PUSH http://127.0.0.1:8787/mcp counter '{"count":7}' || ok=0 ;;
+    deno-push)
+      start "$WORK/$t.log" bash -c "cd '$dir' && exec npx -y deno@2 run --node-modules-dir=manual --allow-net --allow-env --allow-read main.js"
+      wait_http http://127.0.0.1:8000/ && $CHECK http://127.0.0.1:8000/mcp counter '{"count":2}' \
+        && $CHECK_PUSH http://127.0.0.1:8000/mcp counter '{"count":7}' || ok=0 ;;
     cloudflare)
       start "$WORK/$t.log" bash -c "cd '$dir' && exec npx wrangler dev --ip 127.0.0.1 --port 8787"
       wait_http http://127.0.0.1:8787/ && $CHECK http://127.0.0.1:8787/mcp clicker '{"count":5,"label":"taps"}' || ok=0 ;;

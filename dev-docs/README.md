@@ -24,8 +24,9 @@ below use whichever `node` is first on your `PATH`.
 uv run -p 3.12 --with jinja2 --with pytest pytest serverless   # scaffold templates
 uv run -p 3.12 --with jinja2 --with pytest pytest mcpb   # build + run .mcpb bundles
 uv run -p 3.12 e2e/run.py   # needs the JS build
-e2e/serverless/run.sh   # scaffold + run every serverless target locally
+e2e/serverless/run.sh   # scaffold + run every serverless target locally (incl. cloudflare-push, deno-push)
 node js/scripts/check-endpoint.mjs https://<deployment>/mcp       # smoke-test a real deployment
+node js/scripts/check-push.mjs https://<deployment>/mcp <widget>   # smoke-test WebSocket push (state + push)
 node js/scripts/check-stdio.mjs -- node unpacked-bundle/server/index.mjs   # smoke-test a stdio server
 ```
 

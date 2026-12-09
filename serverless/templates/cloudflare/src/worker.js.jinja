@@ -1,4 +1,8 @@
 import { app } from "./app.js";
+{%- if state %}
+// Durable Object class for widget state{% if push %} and push sockets{% endif %} (bound as ANYMCPAPP in wrangler.jsonc).
+export { AnyMcpAppDurableObject } from "anymcpapp";
+{%- endif %}
 
 export default {
   fetch: (request) => app.fetch(request),

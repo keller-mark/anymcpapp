@@ -292,3 +292,109 @@ describe("backend sync", () => {
     }
   });
 });
+
+describe("push sync", () => {
+  class FakeWebSocket {
+    static all: FakeWebSocket[] = [];
+    sent: string[] = [];
+    closed = false;
+    onopen: (() => void) | null = null;
+    onmessage: ((e: { data: string }) => void) | null = null;
+    onclose: (() => void) | null = null;
+    constructor(public url: string) {
+      FakeWebSocket.all.push(this);
+    }
+    send(d: string) {
+      this.sent.push(d);
+    }
+    close() {
+      this.closed = true;
+      this.onclose?.();
+    }
+  }
+
+  async function withFakes(fn: () => Promise<void>) {
+    vi.useFakeTimers();
+    const orig = globalThis.WebSocket;
+    FakeWebSocket.all = [];
+    (globalThis as any).WebSocket = FakeWebSocket;
+    try {
+      await fn();
+    } finally {
+      (globalThis as any).WebSocket = orig;
+      vi.useRealTimers();
+    }
+  }
+
+  const PUSH = "wss://w.example/anymcpapp/push/" + "c".repeat(32);
+
+  it("syncs when the server rings, never polls while connected, and closes on teardown", () =>
+    withFakes(async () => {
+      let pending: any[] = [];
+      const app = fakeApp(async () => {
+        const out = pending;
+        pending = [];
+        return { structuredContent: { messages: out } };
+      });
+      const { runtime, root } = await started(app);
+      await deliver(app, runtime, { structuredContent: { [RESULT_KEY]: payload({ sync_interval_ms: 1000, push_url: PUSH }) } });
+      const [ws] = FakeWebSocket.all;
+      expect(ws.url).toBe(PUSH);
+      ws.onopen!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(app.callServerTool).toHaveBeenCalledTimes(1); // catch-up sync on connect
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(app.callServerTool).toHaveBeenCalledTimes(1); // no polling
+
+      pending = [{ data: { method: "update", state: { count: 9 } }, buffers: [] }];
+      ws.onmessage!({ data: "sync" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(root.querySelector("button")?.textContent).toBe("count is 9");
+      ws.onmessage!({ data: "pong" });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(app.callServerTool).toHaveBeenCalledTimes(2);
+      expect(ws.sent).toEqual(["ping"]);
+
+      await app.onteardown!();
+      expect(ws.closed).toBe(true);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(FakeWebSocket.all).toHaveLength(1);
+      expect(app.callServerTool).toHaveBeenCalledTimes(2);
+    }));
+
+  it("polls while the socket is down, reconnects, and stops polling once it is back", () =>
+    withFakes(async () => {
+      const app = fakeApp();
+      const { runtime } = await started(app);
+      await deliver(app, runtime, { structuredContent: { [RESULT_KEY]: payload({ sync_interval_ms: 1000, push_url: PUSH }) } });
+      FakeWebSocket.all[0].onclose!(); // never opened (e.g. blocked)
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(app.callServerTool).toHaveBeenCalledTimes(1); // polling
+      await vi.advanceTimersByTimeAsync(1000); // reconnect after 2 s
+      expect(FakeWebSocket.all).toHaveLength(2);
+      FakeWebSocket.all[1].onopen!();
+      await vi.advanceTimersByTimeAsync(0);
+      const calls = (app.callServerTool as any).mock.calls.length;
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect((app.callServerTool as any).mock.calls.length).toBe(calls);
+      await app.onteardown!();
+    }));
+
+  it("gives up on a socket that keeps failing and keeps polling", () =>
+    withFakes(async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const app = fakeApp();
+      const { runtime } = await started(app);
+      await deliver(app, runtime, { structuredContent: { [RESULT_KEY]: payload({ sync_interval_ms: 1000, push_url: PUSH }) } });
+      for (let i = 0; i < 10; i++) {
+        FakeWebSocket.all.at(-1)!.onclose!();
+        await vi.advanceTimersByTimeAsync(31_000);
+      }
+      expect(FakeWebSocket.all).toHaveLength(6); // first try + 5 reconnects
+      const calls = (app.callServerTool as any).mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect((app.callServerTool as any).mock.calls.length).toBeGreaterThan(calls);
+      await app.onteardown!();
+      warn.mockRestore();
+    }));
+});

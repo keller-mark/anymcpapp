@@ -120,3 +120,67 @@ def test_cli(specs, tmp_path, capsys):
     assert "npm run widgets" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         sc.main(["netlify", str(tmp_path / "nope.json"), "--out", str(tmp_path / "m")])
+
+
+def _jsonc(text):
+    return json.loads("\n".join(line for line in text.splitlines() if not line.strip().startswith("//")))
+
+
+@pytest.mark.parametrize("target", sorted(ENTRIES))
+def test_stateless_by_default(target, specs, tmp_path):
+    out = tmp_path / target
+    sc.scaffold(target, specs, out)
+    app = (out / "src/app.js").read_text()
+    assert "state:" not in app and "push:" not in app
+    assert "exposes no data" in (out / "README.md").read_text()
+    if target == "cloudflare":
+        assert "durable_objects" not in _jsonc((out / "wrangler.jsonc").read_text())
+        assert "AnyMcpAppDurableObject" not in (out / "src/worker.js").read_text()
+
+
+@pytest.mark.parametrize("target", sorted(ENTRIES))
+def test_state_opt_in(target, specs, tmp_path):
+    out = tmp_path / target
+    sc.scaffold(target, specs, out, state=True)
+    app = (out / "src/app.js").read_text()
+    assert "push:" not in app
+    readme = (out / "README.md").read_text()
+    assert "Server-side state is on (`--state`)" in readme and "Views poll" in readme
+    assert ("`--push`" in readme) == (target in sc.PUSH_TARGETS)
+    if target == "cloudflare":
+        assert "state: durableObjectStore(env.ANYMCPAPP)" in app
+        assert 'from "cloudflare:workers"' in app
+        cfg = _jsonc((out / "wrangler.jsonc").read_text())
+        assert cfg["durable_objects"]["bindings"] == [{"name": "ANYMCPAPP", "class_name": "AnyMcpAppDurableObject"}]
+        assert cfg["migrations"] == [{"tag": "v1", "new_sqlite_classes": ["AnyMcpAppDurableObject"]}]
+        assert 'export { AnyMcpAppDurableObject } from "anymcpapp";' in (out / "src/worker.js").read_text()
+    else:
+        assert "state: memoryStore()" in app
+
+
+@pytest.mark.parametrize("target", sc.PUSH_TARGETS)
+def test_push_opt_in(target, specs, tmp_path):
+    out = tmp_path / target
+    sc.scaffold(target, specs, out, push=True)  # implies state
+    app = (out / "src/app.js").read_text()
+    readme = (out / "README.md").read_text()
+    assert "`--state` `--push`" in readme and "WebSocket" in readme and "Views poll" not in readme
+    if target == "cloudflare":
+        assert "push: durableObjectPushHub(env.ANYMCPAPP)" in app and "state: durableObjectStore(env.ANYMCPAPP)" in app
+        assert "durable_objects" in _jsonc((out / "wrangler.jsonc").read_text())
+    else:
+        assert "push: memoryPushHub()" in app and "state: memoryStore()" in app
+
+
+@pytest.mark.parametrize("target", sorted(set(ENTRIES) - set(sc.PUSH_TARGETS)))
+def test_push_refused_where_functions_cannot_hold_websockets(target, specs, tmp_path):
+    with pytest.raises(ValueError, match="--push needs"):
+        sc.scaffold(target, specs, tmp_path / target, push=True)
+    assert not (tmp_path / target).exists()
+
+
+def test_cli_flags(specs, tmp_path):
+    sc.main(["deno", *specs, "--push", "--out", str(tmp_path / "d")])
+    assert "memoryPushHub()" in (tmp_path / "d/src/app.js").read_text()
+    with pytest.raises(SystemExit, match="--push needs"):
+        sc.main(["vercel", *specs, "--push", "--out", str(tmp_path / "v")])

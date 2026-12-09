@@ -4,13 +4,21 @@
 # ///
 """Generate a deployable serverless project that serves anymcpapp widgets.
 
-    uv run serverless/scaffold.py <target> <widget...> [--out DIR] [--name NAME] [--anymcpapp SPEC] [--force]
+    uv run serverless/scaffold.py <target> <widget...> [--out DIR] [--name NAME] [--anymcpapp SPEC]
+        [--state] [--push] [--force]
 
 Targets are the directories in ``templates/`` (cloudflare, aws, vercel, netlify, deno, gcp). Every
 ``*.jinja`` file under ``templates/_common/`` and ``templates/<target>/`` is rendered to the same
 relative path in the output directory, minus the ``.jinja`` suffix (target files win). Templates
-see ``name``, ``anymcpapp`` (the npm version spec) and ``widgets`` (``name`` and ``summary``, the
-first line of the description), plus a ``json`` filter.
+see ``name``, ``anymcpapp`` (the npm version spec), ``widgets`` (``name`` and ``summary``, the
+first line of the description), ``target``, ``state`` and ``push`` (the opt-ins below) and
+``push_targets``, plus a ``json`` filter.
+
+``--state`` opts in to server-side state (``anymcpapp_get_state`` / ``anymcpapp_set_state``; views
+poll). ``--push`` (implies ``--state``; only targets in ``PUSH_TARGETS``, whose functions can hold
+WebSockets) has views wait for a WebSocket ring instead of polling. On Cloudflare both use a
+SQLite-backed Durable Object declared in ``wrangler.jsonc``; elsewhere state lives in each function
+instance's memory.
 
 Widgets (``*.widget.json`` manifests or indexes, directories of manifests, local ``.js`` AFM files,
 ``https://`` URLs and ``npm:`` specifiers) are copied into ``widgets/``. The project's
@@ -36,6 +44,10 @@ TARGETS = sorted(p.name for p in TEMPLATES.iterdir() if p.is_dir() and not p.nam
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 ANY_OBJECT_SCHEMA = {"type": "object", "properties": {}, "additionalProperties": True}
 MANIFEST_KEYS = ("inputSchema", "initialState", "csp", "modelContext")
+#: Targets whose functions can hold WebSockets on the free tier (Cloudflare: Durable Objects; Deno
+#: Deploy: Deno.upgradeWebSocket + app-wide BroadcastChannel). Lambda, Vercel, Netlify and Cloud Run
+#: functions can't, so views there poll.
+PUSH_TARGETS = ("cloudflare", "deno")
 
 
 def default_anymcpapp_spec() -> str:
@@ -197,7 +209,13 @@ def render(target: str, context: dict[str, Any]) -> dict[str, str]:
 
 
 def scaffold(target: str, specs: list[str], out: Path, name: str | None = None,
-             anymcpapp: str | None = None, force: bool = False) -> dict[str, str]:
+             anymcpapp: str | None = None, force: bool = False,
+             state: bool = False, push: bool = False) -> dict[str, str]:
+    if push and target not in PUSH_TARGETS:
+        raise ValueError(
+            f"--push needs a platform whose functions can hold WebSockets ({', '.join(PUSH_TARGETS)}); "
+            f"on {target}, use --state alone (views poll)"
+        )
     widgets = load_widgets(specs)
     if out.exists() and any(out.iterdir()) and not force:
         raise ValueError(f"{out} is not empty (pass --force to write into it anyway)")
@@ -205,6 +223,10 @@ def scaffold(target: str, specs: list[str], out: Path, name: str | None = None,
         "name": slug(name or f"anymcpapp-{widgets[0]['name']}"),
         "anymcpapp": anymcpapp or default_anymcpapp_spec(),
         "widgets": [{"name": w["name"], "summary": (w.get("description") or "").split("\n")[0]} for w in widgets],
+        "target": target,
+        "state": state or push,
+        "push": push,
+        "push_targets": PUSH_TARGETS,
     }
     files = {**render(target, context), **widget_files(widgets)}
     for rel, content in files.items():
@@ -221,11 +243,16 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--out", help="output directory (default anymcpapp-<target>)")
     p.add_argument("--name", help="project / function / worker name (default anymcpapp-<first widget>)")
     p.add_argument("--anymcpapp", help="version spec of the anymcpapp npm dependency")
+    p.add_argument("--state", action="store_true",
+                   help="server-side state: the model changes displayed widgets in place (views poll)")
+    p.add_argument("--push", action="store_true",
+                   help=f"with --state (implied): views wait for a WebSocket ring instead of polling ({', '.join(PUSH_TARGETS)} only)")
     p.add_argument("--force", action="store_true", help="write into a non-empty directory")
     args = p.parse_args(argv)
     out = Path(args.out or f"anymcpapp-{args.target}").resolve()
     try:
-        scaffold(args.target, args.widgets, out, name=args.name, anymcpapp=args.anymcpapp, force=args.force)
+        scaffold(args.target, args.widgets, out, name=args.name, anymcpapp=args.anymcpapp, force=args.force,
+                 state=args.state, push=args.push)
     except ValueError as e:
         sys.exit(f"error: {e}")
     print(f"Wrote {out}\n\nNext:\n  cd {out}\n  npm install && npm run widgets\n\nThen see README.md there to deploy.")

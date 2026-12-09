@@ -4,5 +4,12 @@
   "name": {{ name | json }},
   "main": "src/worker.js",
   "compatibility_date": "2025-09-01",
+{%- if state %}
+  // Widget state{% if push %} and WebSocket push{% endif %}: SQLite-backed Durable Objects (on the Workers Free plan).
+  "durable_objects": {
+    "bindings": [{ "name": "ANYMCPAPP", "class_name": "AnyMcpAppDurableObject" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AnyMcpAppDurableObject"] }],
+{%- endif %}
   "observability": { "enabled": true }
 }

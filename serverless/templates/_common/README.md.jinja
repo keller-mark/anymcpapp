@@ -3,10 +3,28 @@
 
 An [anymcpapp](https://www.npmjs.com/package/anymcpapp) MCP server on **{% block title %}{% endblock %}**. Each widget is an MCP
 tool whose result renders the widget as an interactive MCP App (Claude, ChatGPT, VS Code, ...).
+{% if not state -%}
 The server is stateless: widget state lives in the view, so there is nothing to maintain. To change
 a widget that's already displayed, the model calls its tool again, which shows a new copy with the
-new state. To change widgets in place instead, opt in to server-side state in `src/app.js` (see the
-comment there); views then poll the endpoint and each user change is stored.
+new state. To change widgets in place instead, scaffold again with `--state` (views then poll the
+endpoint, and each user change is stored){% if target in push_targets %}, plus `--push` so views hold a WebSocket open
+instead of polling{% endif %}.
+{%- else -%}
+Server-side state is on (`--state`{% if push %} `--push`{% endif %}): the model reads and changes displayed widgets in
+place with `anymcpapp_get_state` / `anymcpapp_set_state`, and each user change is stored
+{%- if target == "cloudflare" %} in a
+SQLite-backed Durable Object (`AnyMcpAppDurableObject`, bound as `ANYMCPAPP` in `wrangler.jsonc`;
+records expire 7 days after their last change){% else %} in the
+function instance's memory (`memoryStore()` in `src/app.js`; pass a shared store there for reliable
+`anymcpapp_set_state` across instances, see the anymcpapp USAGE){% endif %}.
+{%- if push %} Views hold a WebSocket open
+(`/anymcpapp/push/...`) and sync when the server rings it, so a displayed widget makes no requests
+until something changes. They poll only while the socket is down.
+{%- else %}
+Views poll the endpoint for the model's changes (every 2 s while visible, backing off to 30 s)
+{%- if target in push_targets %}; scaffold with `--push` to have them wait for a WebSocket ring instead{% endif %}.
+{%- endif %}
+{%- endif %}
 
 Widgets:
 {% for w in widgets -%}
@@ -29,8 +47,18 @@ MCP endpoint: {% block url %}{% endblock %}
 - **Claude Code**: `claude mcp add --transport http {{ name }} <url>`
 - **VS Code / Cursor / others**: add an HTTP (Streamable HTTP) MCP server with the URL.
 
+{% if not state -%}
 The endpoint is public and unauthenticated. It only echoes tool arguments back as widget state,
 so it exposes no data, but anyone with the URL can use your free-tier quota.
+{%- else -%}
+The endpoint is public and unauthenticated, and stores widget state. Anonymous callers share one
+scope: a widget's random 128-bit instance id, shown only to its conversation, is what keeps others
+from reading or changing it. Anyone with the URL can use your free-tier quota.
+{%- if target == "cloudflare" %}
+Durable Objects on Workers Free: 100,000 requests/day (a user change is about two; a model change
+about three, including the ring) and 5 GB of storage.
+{%- endif %}
+{%- endif %}
 
 ## Change the widgets
 

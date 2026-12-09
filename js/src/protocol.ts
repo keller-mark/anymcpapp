@@ -58,6 +58,13 @@ export interface WidgetPayload extends EncodedBuffers {
    * Omitted or 0: no polling.
    */
   sync_interval_ms?: number;
+  /**
+   * Backend only (npx server with a push hub): a `ws(s)://` URL to hold open while displayed. The
+   * server sends `"sync"` on it when the model changed the widget; the view then syncs as it
+   * would on a poll. While the socket is open the view does not poll; if it fails or closes, the
+   * view polls (`sync_interval_ms`) while it reconnects. The view sends `"ping"` every 30 s.
+   */
+  push_url?: string;
 }
 
 export type CommData =
