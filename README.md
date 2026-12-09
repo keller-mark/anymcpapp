@@ -10,7 +10,7 @@ Reuse current or future Anywidgets as MCP Apps.
 **Caveats**: HTTPS-based MCP Apps need a server-side component, since the MCP/MCP-App protocols involve making POST requests with dynamic IDs in their bodies. Therefore we cannot just host static files (e.g., on GH Pages or AWS S3) and trick the MCP Clients that connect via HTTP such as claude.ai into rendering the static `ui://` HTML that our statically-served files specify (I tried). The next-best solution seems to be:
 - If you only need your MCP App to work in Claude Desktop (or any clients that allows stdio-based MCP): Use the local stateless `npx`-based NodeJS anymcpapp server.
 - If you need your MCP App to work in Claude.ai (the web app, or any client that only allows HTTP-based MCP): Use the free tier of a serverless platform such as AWS Lambda, Cloudflare, etc. with the Infrastructure-as-Code files provided here.
-- If you work at Anthropic: please update the MCP App protocol so that it is compatible with hosting app definitions in static file hosting services such as GitHub Pages or AWS S3. I do not want to maintain a server just to serve what is effectively a static string value (i.e., my ESM string).
+- If you work at Anthropic: please update the MCP App protocol so that it is compatible with hosting app definitions in static file hosting services such as GitHub Pages or AWS S3, with support for getting/setting values that the MCP App host manages. I do not want to maintain a server just to serve what is effectively a static string value (i.e., my ESM string) and keeping track of a key-value store of my widget state which is the same for every widget.
 
 
 
