@@ -118,7 +118,6 @@ uv publish --token "$PYPI_TOKEN"           # or UV_PUBLISH_TOKEN; no token neede
 
 ### 4. After publishing
 
-- Remove the "Not published yet" note from the main README.
 - Check from a clean environment:
   `npx -y anymcpapp@<version> --help` and `uvx anymcpapp@<version> --help`.
 - Create a GitHub release from the tag.

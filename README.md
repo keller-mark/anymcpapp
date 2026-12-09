@@ -29,10 +29,6 @@ Python script with a widget class, or an anymcpapp manifest.
   `@anywidget.experimental.command` run, and the model can change state server-side
   (`anymcpapp_set_state`). See [Frontend-only vs Python](#frontend-only-vs-python).
 
-> **Not published yet:** neither `anymcpapp` package is on npm or PyPI. From a checkout, use
-> `node js/dist/cli.js` in place of `npx anymcpapp`, and `uv run --project python anymcpapp` in
-> place of `uvx anymcpapp` (see [`dev-docs/README.md`](dev-docs/README.md#development)).
-
 ### Scenarios
 
 <details>
@@ -494,8 +490,7 @@ user's changes into the model's context.
 
 ## Development
 
-See [`dev-docs/README.md`](dev-docs/README.md) for the repository layout, how to build and test,
-and how to publish to npm and PyPI. Design notes are in [`dev-docs/DESIGN.md`](dev-docs/DESIGN.md).
+See [`dev-docs/README.md`](dev-docs/README.md) for development instructions.
 
 ## Citation
 
