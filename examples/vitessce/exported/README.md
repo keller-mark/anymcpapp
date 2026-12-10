@@ -45,4 +45,16 @@ npx -y anymcpapp-example-vitessce scaffold cloudflare --proxy
 npx -y anymcpapp-example-vitessce mcpb node --proxy
 ```
 
+**Before this package is published**, build the same things from the example's source in a clone
+of the [anymcpapp repository](https://github.com/keller-mark/anymcpapp). Run from the repository root; this uses the published
+anymcpapp CLIs and the files in `examples/vitessce/exported/`:
+
+```sh
+npx -y anymcpapp scaffold cloudflare examples/vitessce/exported --name anymcpapp-example-vitessce --proxy   # → anymcpapp-cloudflare/
+npx -y anymcpapp mcpb node examples/vitessce/exported --name anymcpapp-example-vitessce --proxy             # → anymcpapp-example-vitessce.mcpb
+```
+
+The widget's files are copied into the project and inlined into the bundle, so both work anywhere.
+If you changed the Python class, regenerate `exported/` first: `uv run examples/release.py export vitessce`.
+
 See the [Python package's README](https://pypi.org/project/anymcpapp-example-vitessce/) for details.

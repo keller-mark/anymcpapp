@@ -33,3 +33,15 @@ their options (`--state`, `--push`, `--proxy`, `--out`, ...). Without this packa
 npx -y anymcpapp scaffold cloudflare npm:anymcpapp-example-bar-chart/bar_chart.widget.json
 npx -y anymcpapp mcpb node npm:anymcpapp-example-bar-chart/bar_chart.widget.json
 ```
+
+**Before this package is published**, build the same things from the example's source in a clone
+of the [anymcpapp repository](https://github.com/keller-mark/anymcpapp). Run from the repository root; this uses the published
+anymcpapp CLIs and the files in `examples/bar-chart/exported/`:
+
+```sh
+npx -y anymcpapp scaffold cloudflare examples/bar-chart/exported --name anymcpapp-example-bar-chart   # → anymcpapp-cloudflare/
+npx -y anymcpapp mcpb node examples/bar-chart/exported --name anymcpapp-example-bar-chart             # → anymcpapp-example-bar-chart.mcpb
+```
+
+The widget's files are copied into the project and inlined into the bundle, so both work anywhere.
+If you changed the Python class, regenerate `exported/` first: `uv run examples/release.py export bar-chart`.

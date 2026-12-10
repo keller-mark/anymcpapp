@@ -24,6 +24,24 @@ uvx anymcpapp mcpb python anymcpapp_example_todo_list:TodoList --with anymcpapp-
 For a serverless deployment (frontend-only, so without the validator and in-place
 `anymcpapp_set_state` of the Python server), see the npm package: `npx -y anymcpapp-example-todo-list scaffold cloudflare`.
 
+**Before this package is published**, point the bundle at the example's source instead of PyPI.
+Run from the root of a clone of the [anymcpapp repository](https://github.com/keller-mark/anymcpapp):
+
+```sh
+# From this checkout: the bundle installs the package from this path, so it works only on this
+# machine (anymcpapp mcpb warns about it).
+uvx anymcpapp mcpb python anymcpapp_example_todo_list:TodoList --name anymcpapp-example-todo-list \
+  --with "anymcpapp-example-todo-list @ file://$PWD/examples/todo-list/python"
+# From GitHub, once the example is pushed: works on any machine.
+uvx anymcpapp mcpb python anymcpapp_example_todo_list:TodoList --name anymcpapp-example-todo-list \
+  --with "anymcpapp-example-todo-list @ git+https://github.com/keller-mark/anymcpapp@main#subdirectory=examples/todo-list/python"
+# The serverless project, from the frontend-only export in examples/todo-list/exported/:
+npx -y anymcpapp scaffold cloudflare examples/todo-list/exported --name anymcpapp-example-todo-list
+```
+
+`uv run examples/release.py mcpb todo-list --local` builds both `.mcpb` kinds from the checkout into
+`examples/dist/`.
+
 **In a notebook:**
 
 ```python
