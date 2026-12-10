@@ -47,16 +47,40 @@ export function createExperimental(model: AnyModel, defaultTimeoutMs = 30_000): 
   } as Experimental;
 }
 
+/** Commands the server runs itself (npx server `commands`), reached without a Python backend. */
+export interface ServerCommands {
+  names: ReadonlySet<string>;
+  call(name: string, msg: unknown, buffers: DataView[], signal: AbortSignal): Promise<[unknown, DataView[]]>;
+}
+
 /** No Python backend (frontend-only, or the npx server's state store): nothing answers commands, so fail fast instead of timing out. */
-const noBackendExperimental = {
-  invoke: () =>
-    Promise.reject(
-      new Error(
-        "[anymcpapp] experimental.invoke needs a Python backend; this widget is served without one. " +
-          "Serve it with the Python server (uvx anymcpapp ...) to use @anywidget.experimental.command.",
-      ),
-    ),
-} as unknown as Experimental;
+function noBackendError(name: string): Error {
+  return new Error(
+    `[anymcpapp] experimental.invoke(${JSON.stringify(name)}): no backend answers this command. Serve the widget ` +
+      "with the Python server (uvx anymcpapp ...) to use @anywidget.experimental.command, or give the npx " +
+      "server a command of that name (e.g. the fetch proxy: --proxy, or `commands` in createAnyMcpApp).",
+  );
+}
+
+/**
+ * `experimental` for a mounted widget: server commands go to the server (`serverCommands`), other
+ * names to the Python backend over msg:custom (`python`), or fail fast.
+ */
+export function experimentalFor(model: AnyModel, python: boolean, serverCommands?: ServerCommands, defaultTimeoutMs = 30_000): Experimental {
+  const viaPython = python ? createExperimental(model, defaultTimeoutMs) : null;
+  return {
+    invoke<T>(name: string, msg?: unknown, options: { buffers?: DataView[]; signal?: AbortSignal } = {}) {
+      if (serverCommands?.names.has(name)) {
+        const signal = options.signal ?? AbortSignal.timeout(defaultTimeoutMs);
+        if (signal.aborted) return Promise.reject(signal.reason);
+        const aborted = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+        return Promise.race([serverCommands.call(name, msg, options.buffers ?? [], signal), aborted]) as Promise<[T, DataView[]]>;
+      }
+      if (viaPython) return viaPython.invoke<T>(name, msg, options);
+      return Promise.reject(noBackendError(name));
+    },
+  } as Experimental;
+}
 
 type Cleanup = () => unknown;
 
@@ -67,11 +91,19 @@ export class MountedWidget {
 
   private constructor() {}
 
-  /** `backend`: a Python backend answers `experimental.invoke` commands. */
-  static async mount(def: WidgetDef, model: AnyModel, el: HTMLElement, { backend = true } = {}): Promise<MountedWidget> {
+  /**
+   * `backend`: a Python backend answers `experimental.invoke` commands. `serverCommands`: names
+   * the (npx) server answers itself, whatever `backend` says.
+   */
+  static async mount(
+    def: WidgetDef,
+    model: AnyModel,
+    el: HTMLElement,
+    { backend = true, serverCommands }: { backend?: boolean; serverCommands?: ServerCommands } = {},
+  ): Promise<MountedWidget> {
     const mounted = new MountedWidget();
     const signal = mounted.#controller.signal;
-    const experimental = backend ? createExperimental(model) : noBackendExperimental;
+    const experimental = experimentalFor(model, backend, serverCommands);
     const host = {
       getWidget: async () => {
         throw new Error("[anymcpapp] host.getWidget is not supported");

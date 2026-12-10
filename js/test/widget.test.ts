@@ -91,6 +91,6 @@ describe("MountedWidget without a backend", () => {
       document.createElement("div"),
       { backend: false },
     );
-    await expect(invoke).rejects.toThrow(/needs a Python backend/);
+    await expect(invoke).rejects.toThrow(/no backend answers this command/);
   });
 });

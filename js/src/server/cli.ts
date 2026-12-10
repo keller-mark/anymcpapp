@@ -6,6 +6,7 @@
 import { parseArgs } from "node:util";
 import { createAnyMcpApp, VERSION } from "./server.ts";
 import { memoryStore } from "./state.ts";
+import { FETCH_COMMAND, fetchProxy } from "./proxy.ts";
 import { loadWidgets, readRuntimeJs, serveHttp, serveStdio } from "./node.ts";
 import { bundleWidgets } from "./bundle.ts";
 import { exportStatic } from "./static.ts";
@@ -44,6 +45,8 @@ Options:
                          model can change them in place (anymcpapp_get_state/_set_state);
                          views then poll the server
   --sync-interval <ms>   with --state: how often views poll (default 2000; 0: never)
+  --proxy                let views fetch public https URLs their CSP blocks through this
+                         server (experimental.invoke("anymcpapp_fetch", ...); see USAGE)
   --out <path>           static: output directory (default site);
                          bundle: output file (default widgets.generated.js)
   --base-url <url>       static: where the files will be served (for the printed config)
@@ -73,6 +76,7 @@ async function main() {
       name: { type: "string" },
       state: { type: "boolean", default: false },
       "sync-interval": { type: "string" },
+      proxy: { type: "boolean", default: false },
       out: { type: "string" },
       force: { type: "boolean", default: false },
       "base-url": { type: "string" },
@@ -117,6 +121,7 @@ async function main() {
     allowedHosts: values.host === "0.0.0.0" ? undefined : allowedHosts,
     state: values.state ? memoryStore() : false,
     syncIntervalMs: values["sync-interval"] === undefined ? undefined : Number(values["sync-interval"]),
+    commands: values.proxy ? { [FETCH_COMMAND]: fetchProxy() } : undefined,
   });
 
   if (values.http) {

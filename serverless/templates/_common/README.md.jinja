@@ -25,6 +25,18 @@ Views poll the endpoint for the model's changes (every 2 s while visible, backin
 {%- if target in push_targets %}; scaffold with `--push` to have them wait for a WebSocket ring instead{% endif %}.
 {%- endif %}
 {%- endif %}
+{%- if proxy %}
+
+The fetch proxy is on (`--proxy`): a widget can call `experimental.invoke("anymcpapp_fetch",
+{ requests: [{ url, offset?, length?, suffixLength? }] })` to have this function fetch URLs its CSP
+blocks (GET only, no headers but `Range`). Each call is one invocation, with a budget of
+{{ proxy_limits.max_requests }} subrequests and {{ proxy_limits.max_bytes_label }} of bodies{% if target == "cloudflare" %} (Workers Free: 50 subrequests per invocation){% endif %};
+requests over it come back with `retry: true`.
+{%- else %}
+
+To let widgets fetch data their CSP blocks through this function (e.g. Zarr stores a user points a
+widget at), scaffold again with `--proxy`.
+{%- endif %}
 
 Widgets:
 {% for w in widgets -%}
@@ -58,6 +70,13 @@ from reading or changing it. Anyone with the URL can use your free-tier quota.
 Durable Objects on Workers Free: 100,000 requests/day (a user change is about two; a model change
 about three, including the ring) and 5 GB of storage.
 {%- endif %}
+{%- endif %}
+{%- if proxy %}
+
+**The fetch proxy is an open proxy for public https URLs** (it refuses localhost, private and
+link-local addresses, and `.internal` / `.local` names, but doesn't resolve hostnames). Anyone with
+the URL can fetch through it on your quota and IP. Narrow `allow` in `src/app.js` to the hosts your
+widgets read from, or put the endpoint behind authentication.
 {%- endif %}
 
 ## Change the widgets

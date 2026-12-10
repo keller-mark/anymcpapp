@@ -398,3 +398,50 @@ describe("push sync", () => {
       warn.mockRestore();
     }));
 });
+
+describe("server commands (experimental.invoke via anymcpapp_invoke)", () => {
+  async function mountWithInvoke(p: Partial<WidgetPayload>, callServerTool: AppLike["callServerTool"]) {
+    let experimental: any;
+    const app = fakeApp(callServerTool);
+    const root = document.createElement("div");
+    const runtime = new AnyMcpAppRuntime({
+      root,
+      app,
+      modelContextDebounceMs: 0,
+      loadModule: async () => ({ module: { default: { render: (ctx: any) => void (experimental = ctx.experimental) } }, method: "blob" }),
+    });
+    await runtime.start();
+    await deliver(app, runtime, { structuredContent: { [RESULT_KEY]: payload(p) } });
+    return { app, experimental };
+  }
+
+  it("sends listed commands to the invoke tool, frontend-only, with buffers both ways", async () => {
+    const { app, experimental } = await mountWithInvoke({ backend: false, commands: ["anymcpapp_fetch"] }, async () => ({
+      structuredContent: { response: { results: [{ status: 200 }] }, buffers: ["AQID"] },
+    }));
+    const [response, buffers] = await experimental.invoke("anymcpapp_fetch", { requests: [{ url: "https://x.org/a" }] }, {
+      buffers: [new DataView(new Uint8Array([9]).buffer)],
+    });
+    expect(response).toEqual({ results: [{ status: 200 }] });
+    expect([...new Uint8Array(buffers[0].buffer)]).toEqual([1, 2, 3]);
+    expect(app.callServerTool).toHaveBeenCalledWith({
+      name: "anymcpapp_invoke",
+      arguments: { widget: "counter", instance: "i1", name: "anymcpapp_fetch", msg: { requests: [{ url: "https://x.org/a" }] }, buffers: ["CQ=="] },
+    });
+  });
+
+  it("rejects on tool errors, and fails fast for commands nothing answers", async () => {
+    const { experimental } = await mountWithInvoke({ backend: false, commands: ["anymcpapp_fetch"] }, async () => ({
+      isError: true,
+      content: [{ type: "text", text: "nope" }],
+    }));
+    await expect(experimental.invoke("anymcpapp_fetch", {})).rejects.toThrow(/nope/);
+    await expect(experimental.invoke("other", {})).rejects.toThrow(/no backend answers/);
+  });
+
+  it("without commands, a frontend-only widget's invoke rejects without calling the server", async () => {
+    const { app, experimental } = await mountWithInvoke({ backend: false }, async () => ({}));
+    await expect(experimental.invoke("anymcpapp_fetch", {})).rejects.toThrow(/no backend answers/);
+    expect(app.callServerTool).not.toHaveBeenCalled();
+  });
+});

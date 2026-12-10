@@ -190,8 +190,8 @@ npx wrangler login && npm run deploy                            # → https://an
 
 Options: `--out DIR` (default `anymcpapp-<target>`), `--name NAME` (default
 `anymcpapp-<first widget>`), `--anymcpapp SPEC` (npm version of the dependency), `--force`, and
-the opt-ins below: `--state` (server-side state) and `--push` (state plus WebSocket push;
-`cloudflare` and `deno` only).
+the opt-ins below: `--state` (server-side state), `--push` (state plus WebSocket push;
+`cloudflare` and `deno` only) and `--proxy` (the [fetch proxy](#server-commands-and-the-fetch-proxy)).
 To change what gets generated, or to add a platform, edit or add a directory of `*.jinja` files
 under `serverless/templates/`. Each file renders to the same path minus `.jinja`, and
 `_common/` holds the files every target shares.
@@ -352,6 +352,13 @@ export const handler = toLambdaHandler(app.fetch);                    // AWS Lam
   `/api/mcp`.
 - For a Node server on your own machine or VM, use `npx anymcpapp --http --port 3001 <WIDGET>`
   (add `--state` for in-place changes; one process, so the in-memory store just works).
+
+**Opt-in fetch proxy.** Scaffold with `--proxy` to let widgets fetch, through the function, URLs
+their CSP blocks (see [Server commands and the fetch proxy](#server-commands-and-the-fetch-proxy)).
+`src/app.js` then passes `commands: { [FETCH_COMMAND]: fetchProxy({ maxRequests, maxBytes }) }`,
+with a per-call budget sized for the platform: 40 subrequests on Cloudflare (Workers Free allows 50
+per invocation), and 2-8 MiB of bodies (AWS Lambda and Netlify cap responses at 6 MB, Vercel at
+4.5 MB, and base64 adds a third).
 
 </details>
 
@@ -605,7 +612,8 @@ user's changes into the model's context.
 - Widget logic lives only in the ES module.
 - `model.get/set/on/save_changes` work, with state living in the view. The view makes no server
   calls.
-- `model.send()` is a no-op and `experimental.invoke()` rejects.
+- `model.send()` is a no-op and `experimental.invoke()` rejects, except for the server's own
+  [commands](#server-commands-and-the-fetch-proxy) (opt-in, e.g. the fetch proxy).
 - The server you run is none (local `npx`) or a stateless function (serverless).
 - Changing a displayed widget re-renders it (a new copy), unless you opt in to server-side state
   (`--state`). Then `save_changes` also sends changes to the server, which stores them (no code
@@ -625,6 +633,45 @@ user's changes into the model's context.
 - **Setting initial state:** widget tool arguments (both).
 - **The user's changes:** pushed into the model's context (both).
 - **Reading and changing the live widget:** see [Changing a displayed widget](#changing-a-displayed-widget).
+### Server commands and the fetch proxy
+
+The npx server (and serverless functions built on it) can answer `experimental.invoke` with
+commands written in JS, passed to `createAnyMcpApp` as `commands`. Each one is
+`(msg, buffers, ctx) => [response, buffers?]`, called over the app-only `anymcpapp_invoke` tool,
+with or without `--state`. Widget tool results list the command names, and the view sends
+`experimental.invoke(name, ...)` for those names to the server, and other names to a Python backend
+if there is one.
+
+The one built in is the **fetch proxy**, `fetchProxy()` under the name `FETCH_COMMAND`
+(`"anymcpapp_fetch"`). It's for widgets that read data from hosts their CSP doesn't list, such as
+a Zarr store the user points the widget at (this is what the
+[Vitessce example](examples/vitessce) does):
+
+```js
+const [{ results }, buffers] = await experimental.invoke("anymcpapp_fetch", {
+  requests: [{ url: "https://data.example.org/x.zarr/.zattrs" }, { url, offset: 0, length: 4096 }, { url, suffixLength: 8 }],
+});
+// results[i]: { status, error?, retry? }; buffers[i]: the body as a DataView (empty unless 2xx)
+```
+
+- Turn it on with `npx anymcpapp --proxy ...`, `scaffold.py <target> --proxy`, or
+  `commands: { [FETCH_COMMAND]: fetchProxy(options) }`.
+- Requests are GETs with no headers but `Range` (a server that ignores `Range` gets its body sliced).
+  There are no cookies or credentials, and up to 3 redirects are followed.
+- `allow(url)` decides what may be fetched. The default allows https URLs on public hosts, and
+  refuses `localhost`, private, loopback and link-local IPs (cloud metadata), and `.local` /
+  `.internal` names. It checks redirect targets too, but doesn't resolve hostnames. Anyone who can
+  reach the server can use the proxy, so narrow `allow` to the hosts your widgets need.
+- **Budget.** One call is one function invocation, so it spends at most `maxRequests`
+  subrequests (default 40; Cloudflare Workers Free allows 50 per invocation) and `maxBytes` of
+  bodies (default 4 MiB). Requests over the budget come back as `{ status: 0, retry: true }`, and
+  the widget sends them again in a later call. A single body over `maxBytes` fails with 413.
+  Batch requests (the Vitessce view sends up to 32 per call), since every call is one invocation
+  and one host round trip.
+- On the Python server, define the same command on the widget class
+  (`@anywidget.experimental.command def anymcpapp_fetch(self, msg, buffers)`), and the view's code
+  is the same with either server.
+
 ### Changing a displayed widget
 
 How the model changes a widget that's already in the chat depends on the server and the host:

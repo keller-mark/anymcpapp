@@ -4,11 +4,6 @@
 // For in-place changes (anymcpapp_get_state / anymcpapp_set_state), scaffold again with --state
 // (and --push on Cloudflare or Deno Deploy, so views wait for a WebSocket ring instead of polling);
 // see the anymcpapp USAGE.
-import { createAnyMcpApp } from "anymcpapp";
-import runtimeJs from "anymcpapp/runtime-source";
-import { widgets } from "./widgets.generated.js";
-
-export const app = createAnyMcpApp(widgets, { runtimeJs, name: {{ name | json }} });
 {%- else -%}
 // The MCP server: one tool + UI resource per widget, with server-side state (scaffolded with
 // --state{% if push %} --push{% endif %}). The model reads and changes displayed widgets in place with
@@ -22,8 +17,6 @@ export const app = createAnyMcpApp(widgets, { runtimeJs, name: {{ name | json }}
 {%- if target == "cloudflare" %}
 // Durable Objects (class AnyMcpAppDurableObject, bound as ANYMCPAPP in wrangler.jsonc) hold widget
 // state{% if push %} and push sockets{% endif %}.
-import { createAnyMcpApp, durableObjectStore{% if push %}, durableObjectPushHub{% endif %} } from "anymcpapp";
-import { env } from "cloudflare:workers";
 {%- else %}
 // memoryStore() keeps state in each function instance's memory: a view restores its widget on an
 // instance that doesn't know it, but the model's set_state can miss on one that never saw it. For
@@ -31,7 +24,25 @@ import { env } from "cloudflare:workers";
 {%- if push %}
 // memoryPushHub() relays rings between isolates over Deno Deploy's app-wide BroadcastChannel.
 {%- endif %}
-import { createAnyMcpApp, memoryStore{% if push %}, memoryPushHub{% endif %} } from "anymcpapp";
+{%- endif %}
+{%- endif %}
+{%- if proxy %}
+//
+// Fetch proxy (scaffolded with --proxy): a view's experimental.invoke("anymcpapp_fetch", ...)
+// makes this function fetch URLs the view's CSP blocks, e.g. data a user points a widget at. Each
+// call is one invocation: at most {{ proxy_limits.max_requests }} subrequests (redirects included) and {{ proxy_limits.max_bytes_label }} of
+// bodies{% if target == "cloudflare" %} (Workers Free allows 50 subrequests per invocation){% endif %}; views send the rest again. By default any
+// public https URL is allowed: narrow `allow` to the hosts your widgets need, since anyone who can
+// reach this endpoint can use the proxy.
+{%- endif %}
+{%- set imports = ["createAnyMcpApp"] %}
+{%- if state and target == "cloudflare" %}{% set imports = imports + ["durableObjectStore"] %}{% if push %}{% set imports = imports + ["durableObjectPushHub"] %}{% endif %}
+{%- elif state %}{% set imports = imports + ["memoryStore"] %}{% if push %}{% set imports = imports + ["memoryPushHub"] %}{% endif %}
+{%- endif %}
+{%- if proxy %}{% set imports = imports + ["FETCH_COMMAND", "fetchProxy"] %}{% endif %}
+import { {{ imports | join(", ") }} } from "anymcpapp";
+{%- if state and target == "cloudflare" %}
+import { env } from "cloudflare:workers";
 {%- endif %}
 import runtimeJs from "anymcpapp/runtime-source";
 import { widgets } from "./widgets.generated.js";
@@ -39,16 +50,24 @@ import { widgets } from "./widgets.generated.js";
 export const app = createAnyMcpApp(widgets, {
   runtimeJs,
   name: {{ name | json }},
-{%- if target == "cloudflare" %}
+{%- if state and target == "cloudflare" %}
   state: durableObjectStore(env.ANYMCPAPP),
 {%- if push %}
   push: durableObjectPushHub(env.ANYMCPAPP),
 {%- endif %}
-{%- else %}
+{%- elif state %}
   state: memoryStore(),
 {%- if push %}
   push: memoryPushHub(),
 {%- endif %}
 {%- endif %}
-});
+{%- if proxy %}
+  commands: {
+    [FETCH_COMMAND]: fetchProxy({
+      maxRequests: {{ proxy_limits.max_requests }},
+      maxBytes: {{ proxy_limits.max_bytes }},
+      // allow: (url) => url.protocol === "https:" && url.hostname.endsWith(".example.org"),
+    }),
+  },
 {%- endif %}
+});

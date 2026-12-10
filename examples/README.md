@@ -5,7 +5,7 @@
 | [`counter/`](counter) | `Counter`, `Tripler`, `Clicker`: minimal widgets used by the e2e tests | (not published) | (not published) |
 | [`bar-chart/`](bar-chart) | a D3 bar chart (D3 imported from esm.sh) | `anymcpapp-example-bar-chart` | `anymcpapp-example-bar-chart` |
 | [`todo-list/`](todo-list) | a React todo list (React + htm imported from esm.sh, no build step) | `anymcpapp-example-todo-list` | `anymcpapp-example-todo-list` |
-| [`vitessce/`](vitessce) | [Vitessce](https://vitessce.io) from a JSON view config (imported from esm.sh; data on vitessce.io, S3, GCS or R2, declared with `_csp`) | `anymcpapp-example-vitessce` | `anymcpapp-example-vitessce` |
+| [`vitessce/`](vitessce) | [Vitessce](https://vitessce.io) from a JSON view config (imported from esm.sh; data on vitessce.io, S3, GCS or R2, declared with `_csp`; Zarr stores elsewhere through the server's fetch proxy / an `@command`) | `anymcpapp-example-vitessce` | `anymcpapp-example-vitessce` |
 
 Each published example has the same layout:
 

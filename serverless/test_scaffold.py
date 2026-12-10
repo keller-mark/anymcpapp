@@ -1,6 +1,9 @@
 """uv run --with jinja2 --with pytest pytest serverless"""
 
 import json
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -184,3 +187,34 @@ def test_cli_flags(specs, tmp_path):
     assert "memoryPushHub()" in (tmp_path / "d/src/app.js").read_text()
     with pytest.raises(SystemExit, match="--push needs"):
         sc.main(["vercel", *specs, "--push", "--out", str(tmp_path / "v")])
+
+
+@pytest.mark.parametrize("target", sorted(ENTRIES))
+def test_proxy_off_by_default(target, specs, tmp_path):
+    sc.scaffold(target, specs, tmp_path / target)
+    assert "fetchProxy" not in (tmp_path / target / "src/app.js").read_text()
+    assert "scaffold again with `--proxy`" in (tmp_path / target / "README.md").read_text()
+
+
+@pytest.mark.parametrize("target", sorted(ENTRIES))
+@pytest.mark.parametrize("state", [False, True])
+def test_proxy_opt_in(target, state, specs, tmp_path):
+    out = tmp_path / target
+    sc.scaffold(target, specs, out, proxy=True, state=state, push=state and target in sc.PUSH_TARGETS)
+    app = (out / "src/app.js").read_text()
+    max_requests, max_bytes = sc.PROXY_LIMITS[target]
+    assert "FETCH_COMMAND, fetchProxy } from \"anymcpapp\";" in app
+    assert f"[FETCH_COMMAND]: fetchProxy({{\n      maxRequests: {max_requests},\n      maxBytes: {max_bytes}," in app
+    assert ("state:" in app) == state
+    readme = (out / "README.md").read_text()
+    assert "The fetch proxy is on (`--proxy`)" in readme and "open proxy" in readme
+    if target == "cloudflare":
+        assert max_requests < 50  # Workers Free: 50 subrequests per invocation
+    node = shutil.which(os.environ.get("NODE", "node"))
+    if node:  # the generated module parses (imports aren't resolved)
+        subprocess.run([node, "--check", str(out / "src/app.js")], check=True)
+
+
+def test_cli_proxy_flag(specs, tmp_path):
+    sc.main(["aws", *specs, "--proxy", "--out", str(tmp_path / "a")])
+    assert "maxBytes: 3145728" in (tmp_path / "a/src/app.js").read_text()

@@ -18,7 +18,14 @@ also be used without this package's command, straight from the npm CDN:
 npx -y anymcpapp npm:anymcpapp-example-vitessce/vitessce.widget.json
 ```
 
-Data in the view config must be hosted on vitessce.io (or a subdomain), AWS S3, Google Cloud
-Storage or Cloudflare R2 (`*.r2.dev`, `*.r2.cloudflarestorage.com`): those origins are declared in
-the manifest's `csp`, and the host blocks everything else. See the
-[Python package's README](https://pypi.org/project/anymcpapp-example-vitessce/) for the full list.
+The view fetches data from vitessce.io (or a subdomain), AWS S3, Google Cloud Storage and
+Cloudflare R2 (`*.r2.dev`, `*.r2.cloudflarestorage.com`): those origins are declared in the
+manifest's `csp`, and the host blocks everything else. Zarr stores on other public https hosts are
+read through the server's fetch proxy, which is opt-in:
+
+```sh
+npx -y anymcpapp-example-vitessce --proxy
+uv run serverless/scaffold.py cloudflare npm:anymcpapp-example-vitessce/vitessce.widget.json --proxy   # from an anymcpapp checkout
+```
+
+See the [Python package's README](https://pypi.org/project/anymcpapp-example-vitessce/) for details.

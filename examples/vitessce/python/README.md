@@ -5,7 +5,9 @@ An example for [anymcpapp](https://github.com/keller-mark/anymcpapp): [Vitessce]
 served as an MCP App. It is a simplified version of `VitessceWidget` from
 [vitessce-python](https://github.com/vitessce/vitessce-python): it takes a
 [Vitessce view config](https://vitessce.io/docs/view-config-json/) as JSON, and has no
-`VitessceConfig` object, local data server, plugins or page mode.
+`VitessceConfig` object, local data server, plugins or page mode. Like vitessce-python's
+`_zarr_get` / `_zarr_get_range` commands, it reads Zarr stores that the view can't reach through
+the server (see below).
 
 **As an MCP server** (the Python server: data URLs in the config are checked by a validator,
 and the model can change the displayed view in place with `anymcpapp_set_state`):
@@ -41,9 +43,19 @@ This widget declares (`Vitessce._csp`, from `DATA_DOMAINS`):
 | Google Cloud Storage | `https://storage.googleapis.com`, `https://*.storage.googleapis.com` |
 | Cloudflare R2 | `https://*.r2.dev`, `https://*.r2.cloudflarestorage.com` |
 
-Data URLs must be absolute `https://` URLs on one of these, and the bucket must send CORS headers.
-R2 buckets on a custom domain are not covered. The Python server rejects a config with other
-URLs, and the view shows a warning listing them.
+The view fetches from these directly, so the bucket must send CORS headers.
+
+**Zarr stores on any other public https host** (`fileType`s containing `zarr`, such as
+`anndata.zarr`, `spatialdata.zarr` and `image.ome-zarr`) are read through the server. The view
+gives Vitessce a store for each one, whose `get` / `getRange` call
+`experimental.invoke("anymcpapp_fetch", ...)`, batching up to 32 requests per call:
+
+- **Python server:** answered by `Vitessce.anymcpapp_fetch` (an `@anywidget.experimental.command`).
+- **npx / serverless:** answered by the server's fetch proxy, which is opt-in: `npx anymcpapp --proxy`,
+  or `scaffold.py <target> --proxy`. Without it, the view says which stores it couldn't read.
+
+Other file types (CSV, JSON, OME-TIFF, ...) and `*Url` options must be on the hosts above. The
+Python server rejects a config with other URLs, and the view shows a warning listing them.
 
 Vitessce decodes some formats (e.g. Blosc-compressed Zarr) with WebAssembly and runs some loaders
 in Web Workers. Hosts whose CSP allows both (Claude.ai does) can show every format; under the

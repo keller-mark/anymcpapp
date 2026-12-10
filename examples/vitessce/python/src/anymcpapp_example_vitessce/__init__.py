@@ -2,8 +2,11 @@
 
 A simplified version of ``vitessce.widget.VitessceWidget`` from vitessce-python: it takes a
 Vitessce JSON configuration (no ``VitessceConfig`` object, no local data server, no plugins,
-no page mode). Data must be hosted on one of the origins in ``DATA_DOMAINS``, which are declared
-in the MCP App's CSP.
+no page mode). Data on the origins in ``DATA_DOMAINS`` (declared in the MCP App's CSP) is fetched
+by the view. Zarr stores elsewhere are read through the server, like vitessce-python's
+``_zarr_get`` commands: the view calls ``experimental.invoke("anymcpapp_fetch", ...)``, answered
+by this class's command on the Python server, or by the npx server's fetch proxy (``--proxy``, or
+a serverless project scaffolded with ``--proxy``).
 
 In a notebook::
 
@@ -24,8 +27,11 @@ from typing import Any
 
 import anywidget
 import traitlets
+from anywidget.experimental import command
 
-__all__ = ["DATA_DOMAINS", "SAMPLE_CONFIG", "Vitessce", "disallowed_urls", "main"]
+from ._proxy import FETCH_COMMAND, fetch_command
+
+__all__ = ["DATA_DOMAINS", "FETCH_COMMAND", "SAMPLE_CONFIG", "Vitessce", "disallowed_urls", "proxied_urls", "main"]
 
 HERE = pathlib.Path(__file__).parent
 
@@ -121,26 +127,46 @@ def _data_urls(value: Any) -> list[str]:
     return found
 
 
+def _allowed(url: str, domains: list[str]) -> bool:
+    m = re.match(r"^https://([^/:?#]+)(?::443)?(?:[/?#]|$)", url)
+    return bool(m and any(_host_matches(m.group(1).lower(), d) for d in domains))
+
+
+def _zarr_store(file: Any) -> bool:
+    """Files whose ``url`` Vitessce reads as a Zarr store (so it can come through the proxy)."""
+    file_type = file.get("fileType", "") if isinstance(file, dict) else ""
+    return isinstance(file_type, str) and "zarr" in file_type and not file_type.endswith(".zip")
+
+
+def _files(config: dict[str, Any]) -> list[Any]:
+    return [f for d in config.get("datasets") or [] if isinstance(d, dict) for f in d.get("files") or []]
+
+
+def proxied_urls(config: dict[str, Any], domains: list[str] = DATA_DOMAINS) -> list[str]:
+    """Zarr store URLs that the view's CSP blocks: the view reads them through the server."""
+    return [f["url"] for f in _files(config)
+            if _zarr_store(f) and isinstance(f.get("url"), str) and f["url"].startswith("https://")
+            and not _allowed(f["url"], domains)]
+
+
 def disallowed_urls(config: dict[str, Any], domains: list[str] = DATA_DOMAINS) -> list[str]:
-    """Data URLs in a Vitessce config's ``datasets`` that the view's CSP would block."""
-    bad = []
-    for url in _data_urls(config.get("datasets", [])):
-        m = re.match(r"^https://([^/:?#]+)(?::443)?(?:[/?#]|$)", url)
-        if not (m and any(_host_matches(m.group(1).lower(), d) for d in domains)):
-            bad.append(url)
-    return bad
+    """Data URLs in a Vitessce config that can't load: blocked by the view's CSP, and not a Zarr store."""
+    proxied = set(proxied_urls(config, domains))
+    return [u for u in _data_urls(config.get("datasets", [])) if u not in proxied and not _allowed(u, domains)]
 
 
 class Vitessce(anywidget.AnyWidget):
     """Vitessce: interactive visualization of spatial and single-cell data (AnnData/SpatialData/OME-Zarr,
     OME-TIFF, CSV, ...) from a Vitessce JSON view config (https://vitessce.io/docs/view-config-json/).
 
-    Every data URL in the config (`datasets[].files[].url`, and any `*Url` options) must be an
-    absolute https URL on vitessce.io or its subdomains, an AWS S3 bucket (s3.amazonaws.com,
+    Data URLs (`datasets[].files[].url`, and any `*Url` options) must be absolute https URLs. The
+    view fetches directly from vitessce.io or its subdomains, AWS S3 buckets (s3.amazonaws.com,
     <bucket>.s3.amazonaws.com, regional s3.<region>.amazonaws.com endpoints), Google Cloud Storage
-    (storage.googleapis.com), or Cloudflare R2 (*.r2.dev, *.r2.cloudflarestorage.com); other
-    origins are blocked. The user can pan, zoom and select in the view; their changes update
-    `config` (e.g. its coordinationSpace)."""
+    (storage.googleapis.com) and Cloudflare R2 (*.r2.dev, *.r2.cloudflarestorage.com). Zarr-based
+    files (fileType containing "zarr", e.g. anndata.zarr, spatialdata.zarr, image.ome-zarr) on
+    any other public https host are read through the server instead, if it offers that; other
+    file types must be on the hosts above. The user can pan, zoom and select in the view; their
+    changes update `config` (e.g. its coordinationSpace)."""
 
     _esm = HERE / "widget.js"
     _css = HERE / "widget.css"
@@ -163,9 +189,15 @@ class Vitessce(anywidget.AnyWidget):
         if bad:
             raise traitlets.TraitError(
                 "These data URLs are not on an allowed origin (absolute https URLs on vitessce.io, "
-                f"AWS S3, Google Cloud Storage or Cloudflare R2 only): {', '.join(bad[:10])}"
+                "AWS S3, Google Cloud Storage or Cloudflare R2; Zarr stores may be on any public https "
+                f"host): {', '.join(bad[:10])}"
             )
         return proposal["value"]
+
+    @command
+    def anymcpapp_fetch(self, msg, buffers):
+        """Fetch Zarr keys / byte ranges the view's CSP blocks (``experimental.invoke("anymcpapp_fetch")``)."""
+        return fetch_command(msg)
 
 
 def main(argv: list[str] | None = None) -> None:

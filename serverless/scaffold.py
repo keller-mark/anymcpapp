@@ -5,20 +5,24 @@
 """Generate a deployable serverless project that serves anymcpapp widgets.
 
     uv run serverless/scaffold.py <target> <widget...> [--out DIR] [--name NAME] [--anymcpapp SPEC]
-        [--state] [--push] [--force]
+        [--state] [--push] [--proxy] [--force]
 
 Targets are the directories in ``templates/`` (cloudflare, aws, vercel, netlify, deno, gcp). Every
 ``*.jinja`` file under ``templates/_common/`` and ``templates/<target>/`` is rendered to the same
 relative path in the output directory, minus the ``.jinja`` suffix (target files win). Templates
 see ``name``, ``anymcpapp`` (the npm version spec), ``widgets`` (``name`` and ``summary``, the
-first line of the description), ``target``, ``state`` and ``push`` (the opt-ins below) and
-``push_targets``, plus a ``json`` filter.
+first line of the description), ``target``, ``state``, ``push`` and ``proxy`` (the opt-ins below),
+``push_targets`` and ``proxy_limits``, plus a ``json`` filter.
 
 ``--state`` opts in to server-side state (``anymcpapp_get_state`` / ``anymcpapp_set_state``; views
 poll). ``--push`` (implies ``--state``; only targets in ``PUSH_TARGETS``, whose functions can hold
 WebSockets) has views wait for a WebSocket ring instead of polling. On Cloudflare both use a
 SQLite-backed Durable Object declared in ``wrangler.jsonc``; elsewhere state lives in each function
 instance's memory.
+
+``--proxy`` adds the fetch proxy command (``fetchProxy()``): a view's
+``experimental.invoke("anymcpapp_fetch", ...)`` has the function fetch URLs the view's CSP blocks,
+within a per-invocation budget sized for the target (``PROXY_LIMITS``).
 
 Widgets (``*.widget.json`` manifests or indexes, directories of manifests, local ``.js`` AFM files,
 ``https://`` URLs and ``npm:`` specifiers) are copied into ``widgets/``. The project's
@@ -48,6 +52,18 @@ MANIFEST_KEYS = ("inputSchema", "initialState", "csp", "modelContext")
 #: Deploy: Deno.upgradeWebSocket + app-wide BroadcastChannel). Lambda, Vercel, Netlify and Cloud Run
 #: functions can't, so views there poll.
 PUSH_TARGETS = ("cloudflare", "deno")
+MIB = 1024 * 1024
+#: Fetch proxy budget per call (= per function invocation): subrequests, and bytes of bodies before
+#: base64 (+33%) and JSON. Cloudflare Workers Free allows 50 subrequests per invocation; AWS Lambda
+#: and Netlify cap responses at 6 MB, Vercel at 4.5 MB.
+PROXY_LIMITS = {
+    "cloudflare": (40, 8 * MIB),
+    "deno": (64, 8 * MIB),
+    "gcp": (64, 8 * MIB),
+    "aws": (64, 3 * MIB),
+    "netlify": (64, 3 * MIB),
+    "vercel": (64, 2 * MIB),
+}
 
 
 def default_anymcpapp_spec() -> str:
@@ -210,7 +226,7 @@ def render(target: str, context: dict[str, Any]) -> dict[str, str]:
 
 def scaffold(target: str, specs: list[str], out: Path, name: str | None = None,
              anymcpapp: str | None = None, force: bool = False,
-             state: bool = False, push: bool = False) -> dict[str, str]:
+             state: bool = False, push: bool = False, proxy: bool = False) -> dict[str, str]:
     if push and target not in PUSH_TARGETS:
         raise ValueError(
             f"--push needs a platform whose functions can hold WebSockets ({', '.join(PUSH_TARGETS)}); "
@@ -227,6 +243,12 @@ def scaffold(target: str, specs: list[str], out: Path, name: str | None = None,
         "state": state or push,
         "push": push,
         "push_targets": PUSH_TARGETS,
+        "proxy": proxy,
+        "proxy_limits": {
+            "max_requests": PROXY_LIMITS[target][0],
+            "max_bytes": PROXY_LIMITS[target][1],
+            "max_bytes_label": f"{PROXY_LIMITS[target][1] // MIB} MiB",
+        },
     }
     files = {**render(target, context), **widget_files(widgets)}
     for rel, content in files.items():
@@ -247,12 +269,15 @@ def main(argv: list[str] | None = None) -> None:
                    help="server-side state: the model changes displayed widgets in place (views poll)")
     p.add_argument("--push", action="store_true",
                    help=f"with --state (implied): views wait for a WebSocket ring instead of polling ({', '.join(PUSH_TARGETS)} only)")
+    p.add_argument("--proxy", action="store_true",
+                   help="fetch proxy: views can have the function fetch URLs their CSP blocks "
+                        "(experimental.invoke(\"anymcpapp_fetch\", ...))")
     p.add_argument("--force", action="store_true", help="write into a non-empty directory")
     args = p.parse_args(argv)
     out = Path(args.out or f"anymcpapp-{args.target}").resolve()
     try:
         scaffold(args.target, args.widgets, out, name=args.name, anymcpapp=args.anymcpapp, force=args.force,
-                 state=args.state, push=args.push)
+                 state=args.state, push=args.push, proxy=args.proxy)
     except ValueError as e:
         sys.exit(f"error: {e}")
     print(f"Wrote {out}\n\nNext:\n  cd {out}\n  npm install && npm run widgets\n\nThen see README.md there to deploy.")

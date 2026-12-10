@@ -9,20 +9,23 @@
  *   host theme / style variables               -> document
  */
 import { applyDocumentTheme, applyHostFonts, applyHostStyleVariables } from "@modelcontextprotocol/ext-apps";
-import { removeBuffers, putBuffers } from "./buffers.ts";
+import { base64ToDataView, bytesToBase64, removeBuffers, putBuffers } from "./buffers.ts";
 import { loadCss, loadModule, type LoadMethod } from "./loader.ts";
 import { McpModel, type ModelTransport } from "./model.ts";
 import { appToolDescriptions, appToolNames, validatePatch } from "./describe.ts";
 import {
   COMM_TOOL,
+  INVOKE_TOOL,
   PROTOCOL_VERSION,
   RESULT_KEY,
   type CommData,
   type CommToolArgs,
   type CommToolResult,
+  type InvokeToolArgs,
+  type InvokeToolResult,
   type WidgetPayload,
 } from "./protocol.ts";
-import { MountedWidget, resolveWidget } from "./widget.ts";
+import { MountedWidget, resolveWidget, type ServerCommands } from "./widget.ts";
 
 /** Push socket messages (see `push_url` in protocol.ts). */
 const PUSH_PING = "ping";
@@ -180,7 +183,7 @@ export class AnyMcpAppRuntime {
       const el = document.createElement("div");
       el.className = "anymcpapp-widget";
       this.#opts.root.replaceChildren(el);
-      this.#mounted = await MountedWidget.mount(def, model, el, { backend: python });
+      this.#mounted = await MountedWidget.mount(def, model, el, { backend: python, serverCommands: this.#serverCommands(payload) });
 
       Object.assign(this.state, {
         status: "ready",
@@ -218,6 +221,27 @@ export class AnyMcpAppRuntime {
           });
         }
         return res.messages ?? [];
+      },
+    };
+  }
+
+  /** `experimental.invoke` for the server's own commands (`payload.commands`), over INVOKE_TOOL. */
+  #serverCommands(payload: WidgetPayload): ServerCommands | undefined {
+    if (!payload.commands?.length) return undefined;
+    return {
+      names: new Set(payload.commands),
+      call: async (name, msg, buffers) => {
+        const args: InvokeToolArgs = {
+          widget: payload.widget,
+          instance: payload.instance,
+          name,
+          msg,
+          buffers: buffers.map((b) => bytesToBase64(new Uint8Array(b.buffer, b.byteOffset, b.byteLength))),
+        };
+        const result = await this.#opts.app.callServerTool({ name: INVOKE_TOOL, arguments: args as any });
+        if (result?.isError) throw new Error(`${INVOKE_TOOL} ${name} failed: ${textOf(result)}`);
+        const out = (result?.structuredContent ?? {}) as Partial<InvokeToolResult>;
+        return [out.response, (out.buffers ?? []).map(base64ToDataView)];
       },
     };
   }

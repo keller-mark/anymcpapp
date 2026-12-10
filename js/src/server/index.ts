@@ -9,7 +9,7 @@ export {
   type JsonSchema,
   type WidgetDefinition,
 } from "./widget.ts";
-export { PROTOCOL_VERSION, RESULT_KEY, type Source, type WidgetPayload } from "../protocol.ts";
+export { INVOKE_TOOL, PROTOCOL_VERSION, RESULT_KEY, type Source, type WidgetPayload } from "../protocol.ts";
 export {
   keyValueStore,
   memoryStore,
@@ -18,6 +18,16 @@ export {
   type KeyValue,
   type StateStore,
 } from "./state.ts";
+export {
+  FETCH_COMMAND,
+  fetchProxy,
+  publicHttpsUrl,
+  type FetchProxyOptions,
+  type FetchRequest,
+  type FetchResult,
+  type ServerCommand,
+  type ServerCommandContext,
+} from "./proxy.ts";
 export { memoryPushHub, type MemoryPushHubOptions, type PushHub, type ServerSocket } from "./push.ts";
 export {
   AnyMcpAppDurableObject,

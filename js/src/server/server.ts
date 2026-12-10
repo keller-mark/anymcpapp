@@ -23,18 +23,23 @@
 import { fromJsonSchema, McpServer, createMcpHandler, type CallToolResult, type McpRequestContext } from "@modelcontextprotocol/server";
 import {
   COMM_TOOL,
+  INVOKE_TOOL,
   PROTOCOL_VERSION,
   RESULT_KEY,
   type CommData,
   type CommMessage,
   type CommToolArgs,
   type CommToolResult,
+  type InvokeToolArgs,
+  type InvokeToolResult,
   type Source,
   type WidgetPayload,
 } from "../protocol.ts";
 import { GET_STATE_TOOL, SET_STATE_TOOL, resultText, toolDescriptionSuffix, validatePatch } from "../describe.ts";
 import { decodeState, describeEncoded, encodeState, type InstanceRecord, type StateStore } from "./state.ts";
 import { PUSH_CHANNEL, type PushHub } from "./push.ts";
+import type { ServerCommand } from "./proxy.ts";
+import { base64ToDataView, bytesToBase64 } from "../buffers.ts";
 import {
   ANY_OBJECT_SCHEMA,
   DEFAULT_CDNS,
@@ -101,10 +106,18 @@ export interface AnyMcpAppOptions {
    *   - stdio and other `createServer()` connections: that connection.
    */
   scope?: (ctx: McpRequestContext | undefined) => string | undefined;
+  /**
+   * Opt-in server commands, by name: `experimental.invoke(name, msg, { buffers })` in a view runs
+   * `commands[name]` here (in JS) through the app-only `anymcpapp_invoke` tool, with or without
+   * `state`. `{ [FETCH_COMMAND]: fetchProxy() }` lets views fetch URLs their CSP blocks (see
+   * proxy.ts). Anyone who can reach the server can call them: keep them narrow.
+   */
+  commands?: Record<string, ServerCommand>;
 }
 
 export const SYNC_INTERVAL_MS = 2000;
-const RESERVED_NAMES = new Set([COMM_TOOL, GET_STATE_TOOL, SET_STATE_TOOL]);
+const RESERVED_NAMES = new Set([COMM_TOOL, GET_STATE_TOOL, SET_STATE_TOOL, INVOKE_TOOL]);
+const COMMAND_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
 /** Instance ids are 128 random bits as 32 hex digits; anything else is never stored or looked up. */
 const INSTANCE_ID = /^[0-9a-f]{32}$/;
 
@@ -236,11 +249,16 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
   const syncIntervalMs = options.syncIntervalMs ?? SYNC_INTERVAL_MS;
   const push = options.push || null;
   if (push && !store) throw new Error("`push` needs server-side state (`state`)");
+  const commands = new Map(Object.entries(options.commands ?? {}));
+  for (const [name, fn] of commands) {
+    if (!COMMAND_NAME.test(name)) throw new Error(`invalid command name ${JSON.stringify(name)}`);
+    if (typeof fn !== "function") throw new Error(`command ${name} is not a function`);
+  }
   const byName = new Map<string, WidgetDefinition>();
   for (const w of widgets) {
     validateDefinition(w);
     if (byName.has(w.name)) throw new Error(`duplicate widget name ${w.name}`);
-    if (store && RESERVED_NAMES.has(w.name)) throw new Error(`widget name ${w.name} is reserved`);
+    if ((store || commands.size) && RESERVED_NAMES.has(w.name)) throw new Error(`widget name ${w.name} is reserved`);
     byName.set(w.name, w);
   }
 
@@ -322,6 +340,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
       state_schema: w.inputSchema ?? ANY_OBJECT_SCHEMA,
     };
     if (backend) Object.assign(payload, { python: false, sync_interval_ms: syncIntervalMs });
+    if (commands.size) payload.commands = [...commands.keys()];
     if (scope && push && base) payload.push_url = `${toWs(base)}${PUSH_PREFIX}${await pushChannel(await scope.key(instance))}`;
     const summary = truncate(JSON.stringify(state));
     return {
@@ -370,6 +389,46 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
       if (dirty) await scope.set(instance, rec);
       return { content: [], structuredContent: { messages } satisfies CommToolResult };
     });
+  }
+
+  /** `anymcpapp_invoke`: run a server command for a view's `experimental.invoke`. */
+  async function handleInvoke(args: InvokeToolArgs, ctx: McpRequestContext | undefined): Promise<ToolResult> {
+    const command = commands.get(args?.name);
+    if (!command) return errorResult(`unknown command ${JSON.stringify(args?.name)}`);
+    if (!byName.has(args.widget)) return errorResult(`unknown widget ${JSON.stringify(args.widget)}`);
+    try {
+      const buffers = (args.buffers ?? []).map((b) => {
+        const v = base64ToDataView(b);
+        return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+      });
+      const [response, out = []] = await command(args.msg, buffers, { widget: args.widget, instance: args.instance, request: ctx });
+      const result: InvokeToolResult = { response: response ?? null, buffers: out.map((b) => bytesToBase64(b)) };
+      return { content: [], structuredContent: result as unknown as Record<string, unknown> };
+    } catch (e) {
+      return errorResult(`command ${args.name} failed: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
+  function registerInvokeTool(server: McpServer, ctx: McpRequestContext | undefined): void {
+    server.registerTool(
+      INVOKE_TOOL,
+      {
+        description: "(Called by the widget view, not the model.) Run a server command for experimental.invoke.",
+        inputSchema: fromJsonSchema<InvokeToolArgs>({
+          type: "object",
+          properties: {
+            widget: { type: "string" },
+            instance: { type: "string" },
+            name: { type: "string" },
+            msg: {},
+            buffers: { type: "array", items: { type: "string" } },
+          },
+          required: ["widget", "name"],
+        } as any),
+        _meta: { ui: { visibility: ["app"] } },
+      },
+      async (args: InvokeToolArgs) => handleInvoke(args, ctx),
+    );
   }
 
   function unknownInstance(instance: string): ToolResult {
@@ -475,6 +534,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
     // Views open their push socket at the base's ws(s) origin: the CSP must allow it.
     const pushOrigin = push && base ? originOf(toWs(base)) : null;
     if (scope) registerStateTools(server, scope);
+    if (commands.size) registerInvokeTool(server, ctx);
     for (const w of widgets) {
       const uri = `ui://anymcpapp/${w.name}.html`;
       const description =

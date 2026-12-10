@@ -15,6 +15,13 @@ export const RESULT_KEY = "anymcpapp";
 /** App-only tool the runtime calls to deliver comm messages to the server. */
 export const COMM_TOOL = "anymcpapp_comm";
 
+/**
+ * App-only tool the runtime calls for `experimental.invoke(name, ...)` when `name` is one of the
+ * payload's `commands`: a command the npx server runs itself (JS, e.g. the fetch proxy), with no
+ * widget instance or state involved. Python-server commands go over COMM_TOOL instead.
+ */
+export const INVOKE_TOOL = "anymcpapp_invoke";
+
 /** Where to load a widget's ESM or CSS from. */
 export type Source = { url: string } | { text: string };
 
@@ -65,6 +72,11 @@ export interface WidgetPayload extends EncodedBuffers {
    * view polls (`sync_interval_ms`) while it reconnects. The view sends `"ping"` every 30 s.
    */
   push_url?: string;
+  /**
+   * Server commands (npx server, opt-in `commands`): names that `experimental.invoke` sends to
+   * INVOKE_TOOL instead of to a Python backend. Works with or without `backend`.
+   */
+  commands?: string[];
 }
 
 export type CommData =
@@ -92,4 +104,19 @@ export interface CommToolResult {
   messages: CommMessage[];
   /** Set when the server did not know the instance and no restore was given. */
   unknown_instance?: boolean;
+}
+
+/** Arguments of INVOKE_TOOL. */
+export interface InvokeToolArgs {
+  widget: string;
+  instance?: string;
+  name: string;
+  msg?: unknown;
+  buffers?: string[]; // base64
+}
+
+/** `structuredContent` of an INVOKE_TOOL result: the command's response and binary parts. */
+export interface InvokeToolResult {
+  response: unknown;
+  buffers: string[]; // base64
 }
