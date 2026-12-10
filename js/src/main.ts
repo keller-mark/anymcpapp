@@ -7,7 +7,7 @@ import { AnyMcpAppRuntime } from "./app.ts";
 
 const root = document.getElementById("anymcpapp-root") ?? document.body.appendChild(document.createElement("div"));
 // `tools`: the view provides <widget>_get_state / <widget>_set_state to hosts that support app tools.
-const app = new App({ name: "anymcpapp", version: "0.2.0" }, { tools: { listChanged: true } });
+const app = new App({ name: "anymcpapp", version: "0.3.0" }, { tools: { listChanged: true } });
 const runtime = new AnyMcpAppRuntime({ root, app });
 
 // Exposed for debugging and end-to-end tests.

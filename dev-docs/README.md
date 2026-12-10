@@ -73,7 +73,8 @@ packages are published, and Python bundles from `@anymcpapp/mcpb` fail to instal
 
 1. Pick a version and set it in all four places: `js/package.json`,
    `js/packages/scaffold/package.json`, `js/packages/mcpb/package.json` (`"version"`), and
-   `python/pyproject.toml` (`version`). Also update `VERSION` in `js/src/server/server.ts`.
+   `python/pyproject.toml` (`version`). Also update `VERSION` in `js/src/server/server.ts` and the
+   `App` version in `js/src/main.ts`.
 2. Run the full [development](#development) checks: unit tests (including the JS↔Python parity
    tests, which need uv), typecheck, e2e.
 3. Commit, then tag the commit (e.g. `git tag v0.2.0 && git push --tags`).

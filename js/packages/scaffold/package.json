@@ -1,6 +1,6 @@
 {
   "name": "@anymcpapp/scaffold",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Generate deployable serverless projects (Cloudflare, AWS, Vercel, Netlify, Deno, Google Cloud) that serve anywidget front-end modules as MCP Apps",
   "license": "MIT",
   "type": "module",

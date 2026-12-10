@@ -1,6 +1,6 @@
 [project]
 name = "anymcpapp"
-version = "0.2.0"
+version = "0.3.0"
 description = "Serve anywidget front-end modules (AFM) as MCP Apps"
 readme = "README.md"
 license = "MIT"
