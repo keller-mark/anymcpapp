@@ -1,7 +1,7 @@
 """``anymcpapp scaffold``: generate a deployable serverless project that serves anymcpapp widgets.
 
-    uvx --from 'anymcpapp[scaffold]' anymcpapp scaffold <target> <widget...> [--out DIR] [--name NAME]
-        [--anymcpapp SPEC] [--state] [--push] [--allow-shared-state] [--local-state] [--proxy] [--force]
+    uvx anymcpapp scaffold <target> <widget...> [--out DIR] [--name NAME] [--anymcpapp SPEC]
+        [--state] [--push] [--allow-shared-state] [--local-state] [--proxy] [--force]
 
 Ported to TypeScript as the npm package ``@anymcpapp/scaffold`` (``npx anymcpapp scaffold``): keep
 the two in sync (both render the same templates; js/packages/scaffold/test checks they agree).
@@ -232,7 +232,7 @@ def render(target: str, context: dict[str, Any]) -> dict[str, str]:
     """Render ``serverless/_common`` then ``serverless/<target>``: output path -> content."""
     if target not in TARGETS:
         raise ValueError(f"unknown target {target!r} (choose from {', '.join(TARGETS)})")
-    return _templates.render("serverless", ["_common", target], context, "scaffold")
+    return _templates.render("serverless", ["_common", target], context)
 
 
 def scaffold(target: str, specs: list[str], out: Path, name: str | None = None,

@@ -78,7 +78,7 @@ These run the equivalent of:
 
 ```sh
 npx anymcpapp mcpb node npm:anymcpapp-example-bar-chart@0.1.0/bar_chart.widget.json
-uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb python anymcpapp_example_bar_chart:BarChart --with anymcpapp-example-bar-chart==0.1.0
+uvx anymcpapp mcpb python anymcpapp_example_bar_chart:BarChart --with anymcpapp-example-bar-chart==0.1.0
 ```
 
 - **node**: the manifest, ESM and CSS are fetched from jsDelivr when a widget is shown, and D3 /

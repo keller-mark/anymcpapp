@@ -35,7 +35,7 @@ trap cleanup EXIT
 wait_http() { for _ in $(seq 1 120); do curl -s -o /dev/null "$1" && return 0; sleep 1; done; echo "timed out waiting for $1"; return 1; }
 start() { local log="$1"; shift; ("$@" >"$log" 2>&1) & PIDS+=($!); }
 scaffold() {
-  if [ "${SCAFFOLD:-node}" = python ]; then uv run -q --project "$ROOT/python" --extra scaffold anymcpapp scaffold "$@"
+  if [ "${SCAFFOLD:-node}" = python ]; then uv run -q --project "$ROOT/python" anymcpapp scaffold "$@"
   else node "$ROOT/js/dist/cli.js" scaffold "$@"; fi
 }
 

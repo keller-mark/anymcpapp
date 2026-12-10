@@ -78,7 +78,7 @@ that users double-click (or drag into Claude Desktop → Settings → Extensions
 and nothing to install: the frontend-only server is bundled into one file, and Claude Desktop runs it
 with its built-in Node.js. `npx anymcpapp mcpb` runs the
 [`@anymcpapp/mcpb`](js/packages/mcpb) package; the Python package has the same command
-(`uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb ...`, which needs Node.js and npm for `node` bundles):
+(`uvx anymcpapp mcpb ...`, which needs Node.js and npm for `node` bundles):
 
 ```sh
 npx anymcpapp mcpb node examples/counter/exported/clicker.js             # ESM string, saved as a file
@@ -165,11 +165,11 @@ don't. With `uvx anymcpapp mcpb`, the anymcpapp it runs is vendored into the bun
 `--anymcpapp REQUIREMENT` picks another (e.g. `anymcpapp==0.2.0` or a `git+https://` URL):
 
 ```sh
-uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb python examples/counter/exported/clicker.js
-uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb python https://cdn.jsdelivr.net/npm/anymcpapp-example-bar-chart@0.1.0/bar_chart.js
-uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb python examples/counter/demo_widgets.py:Counter
-uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb python anymcpapp_example_bar_chart:BarChart --with anymcpapp-example-bar-chart==0.1.0
-uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb python examples/counter/exported/clicker.widget.json
+uvx anymcpapp mcpb python examples/counter/exported/clicker.js
+uvx anymcpapp mcpb python https://cdn.jsdelivr.net/npm/anymcpapp-example-bar-chart@0.1.0/bar_chart.js
+uvx anymcpapp mcpb python examples/counter/demo_widgets.py:Counter
+uvx anymcpapp mcpb python anymcpapp_example_bar_chart:BarChart --with anymcpapp-example-bar-chart==0.1.0
+uvx anymcpapp mcpb python examples/counter/exported/clicker.widget.json
 ```
 
 - `--with PKG` adds a dependency (repeatable), such as a package your widget imports or the package
@@ -215,8 +215,7 @@ npx anymcpapp scaffold <target> examples/counter/exported/clicker.widget.json
 **Deploying.** A public HTTPS endpoint on a free tier, with nothing for you to maintain. `anymcpapp scaffold`
 writes a project with the platform's own config / IaC, so deploying takes one login and one
 command. `npx anymcpapp scaffold` runs the [`@anymcpapp/scaffold`](js/packages/scaffold) package,
-and the Python package has the same command (`uvx --from 'anymcpapp[scaffold]' anymcpapp scaffold
-...`). Both render the Jinja templates in [`templates/serverless/`](templates/serverless):
+and the Python package has the same command (`uvx anymcpapp scaffold ...`). Both render the Jinja templates in [`templates/serverless/`](templates/serverless):
 
 ```sh
 npx anymcpapp scaffold cloudflare examples/counter/exported/clicker.widget.json   # or: aws, vercel, netlify, deno, gcp

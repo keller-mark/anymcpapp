@@ -1,7 +1,7 @@
 """``anymcpapp mcpb``: build a double-clickable MCP Bundle (.mcpb) for Claude Desktop from widgets.
 
-    uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb node   <widget...> [--state | --push | --local-state] [--proxy] [--out FILE] [options]
-    uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb python <widget...> [--push] [--with PKG ...] [--out FILE] [options]
+    uvx anymcpapp mcpb node   <widget...> [--state | --push | --local-state] [--proxy] [--out FILE] [options]
+    uvx anymcpapp mcpb python <widget...> [--push] [--with PKG ...] [--out FILE] [options]
 
 Ported to TypeScript as the npm package ``@anymcpapp/mcpb`` (``npx anymcpapp mcpb``): keep the two
 in sync (both render the same templates; js/packages/mcpb/test checks they agree).
@@ -75,7 +75,7 @@ def default_author() -> str:
 
 
 def render(kind: str, context: dict[str, Any]) -> dict[str, str]:
-    return _templates.render("mcpb", [kind], context, "mcpb")
+    return _templates.render("mcpb", [kind], context)
 
 
 def core_dependencies() -> list[str]:

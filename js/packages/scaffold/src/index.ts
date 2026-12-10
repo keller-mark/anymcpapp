@@ -2,8 +2,7 @@
  * `npx anymcpapp scaffold` (or `npx @anymcpapp/scaffold`): generate a deployable serverless project
  * that serves anymcpapp widgets.
  *
- * A port of the Python package's `anymcpapp._scaffold` (`uvx --from 'anymcpapp[scaffold]' anymcpapp
- * scaffold`): keep the two in sync. Both render the same templates (`templates/serverless/` in the
+ * A port of the Python package's `anymcpapp._scaffold` (`uvx anymcpapp scaffold`): keep the two in sync. Both render the same templates (`templates/serverless/` in the
  * anymcpapp repository); test/parity.test.ts checks that they write the same files.
  */
 import { existsSync, readdirSync } from "node:fs";

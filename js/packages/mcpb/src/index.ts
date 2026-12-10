@@ -5,7 +5,7 @@
  *     anymcpapp mcpb node   <widget...> [--state | --push | --local-state] [--proxy] [--out FILE] [options]
  *     anymcpapp mcpb python <widget...> [--push] [--with PKG ...] [--out FILE] [options]
  *
- * A port of the Python package's `anymcpapp._mcpb` (`uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb`):
+ * A port of the Python package's `anymcpapp._mcpb` (`uvx anymcpapp mcpb`):
  * keep the two in sync. Both render the same templates (`templates/mcpb/` in the anymcpapp
  * repository); test/parity.test.ts checks that they build the same bundles.
  *

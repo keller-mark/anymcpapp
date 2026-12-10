@@ -13,19 +13,11 @@ import json
 from pathlib import Path
 from typing import Any
 
+import jinja2
+
 PKG = Path(__file__).resolve().parent
 #: The repository root when running from a checkout (python/src/anymcpapp), else None.
 CHECKOUT: Path | None = PKG.parents[2] if PKG.parent.name == "src" and (PKG.parents[2] / "templates").is_dir() else None
-
-
-class MissingExtra(ValueError):
-    """An optional dependency of a command is not installed."""
-
-    def __init__(self, extra: str, command: str) -> None:
-        super().__init__(
-            f"anymcpapp {command} needs the '{extra}' extra: uvx --from 'anymcpapp[{extra}]' anymcpapp {command} ... "
-            f"(or pip install 'anymcpapp[{extra}]')"
-        )
 
 
 def templates_dir(kind: str) -> Path:
@@ -43,13 +35,9 @@ def json_filter(value: Any, indent: int | None = None) -> str:
     return json.dumps(value, indent=indent)
 
 
-def render(kind: str, bases: list[str], context: dict[str, Any], command: str) -> dict[str, str]:
+def render(kind: str, bases: list[str], context: dict[str, Any]) -> dict[str, str]:
     """Render every ``*.jinja`` under ``<kind>/<base>`` for each base in order (later bases win):
     output path (minus ``.jinja``) -> content."""
-    try:
-        import jinja2
-    except ImportError as e:
-        raise MissingExtra(command, command) from e
     root = templates_dir(kind)
     env = jinja2.Environment(
         loader=jinja2.FileSystemLoader(root), keep_trailing_newline=True, undefined=jinja2.StrictUndefined

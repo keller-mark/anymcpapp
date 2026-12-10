@@ -53,7 +53,7 @@ export function hasUv(): boolean {
   return spawnSync("uv", ["--version"]).status === 0;
 }
 
-/** Run `code` with the Python package (anymcpapp + jinja2), `input` as JSON on stdin: its stdout. */
+/** Run `code` with the Python package (anymcpapp), `input` as JSON on stdin: its stdout. */
 export function python(code: string, input: unknown): string {
   return execFileSync("uv", ["run", "-q", "--project", PYTHON_PROJECT, "python", "-c", code], {
     input: JSON.stringify(input),

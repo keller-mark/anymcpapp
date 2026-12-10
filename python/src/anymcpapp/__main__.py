@@ -15,9 +15,8 @@ change state with ``anymcpapp_set_state``). Views poll it for the model's change
 server: ``npx anymcpapp DIR/<name>.widget.json``.
 
 ``scaffold`` generates a deployable serverless project (Cloudflare, AWS, Vercel, Netlify, Deno,
-Google Cloud) and ``mcpb`` builds a double-clickable Claude Desktop bundle. They need the
-``scaffold`` / ``mcpb`` extras: ``uvx --from 'anymcpapp[scaffold]' anymcpapp scaffold ...``. The
-npm package runs the same commands: ``npx anymcpapp scaffold ...``.
+Google Cloud) and ``mcpb`` builds a double-clickable Claude Desktop bundle. The npm package runs
+the same commands: ``npx anymcpapp scaffold ...``.
 """
 
 from __future__ import annotations
@@ -131,13 +130,7 @@ def _export(argv: list[str]) -> None:
 
 
 def _tool(command: str, argv: list[str]) -> None:
-    """``scaffold`` and ``mcpb``: their modules need the optional jinja2 dependency."""
-    import importlib.util
-
-    if importlib.util.find_spec("jinja2") is None:
-        from ._templates import MissingExtra
-
-        raise SystemExit(f"error: {MissingExtra(command, command)}")
+    """``scaffold`` and ``mcpb``, imported only when used."""
     if command == "scaffold":
         from ._scaffold import main as run
     else:

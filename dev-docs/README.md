@@ -9,7 +9,7 @@ Usage docs are in the [main README](../README.md).
 | `js/` | npm package `anymcpapp`: the view runtime (AnyModel over the MCP Apps bridge, AFM lifecycle, CSP-aware ESM loader), the stateless frontend-only MCP server (server-side state opt-in), and the `npx anymcpapp` CLI. `pnpm run build` also copies the runtime and `templates/` into the Python package. A pnpm workspace with `js/packages/*`. |
 | `js/packages/scaffold/` | npm package `@anymcpapp/scaffold`: `anymcpapp scaffold`, deployable serverless projects rendered from `templates/serverless/` with nunjucks. `npx anymcpapp scaffold` imports it when installed and otherwise runs it with npx. |
 | `js/packages/mcpb/` | npm package `@anymcpapp/mcpb`: `anymcpapp mcpb`, double-clickable `.mcpb` bundles (Node or Python server) rendered from `templates/mcpb/`. Reuses scaffold's widget loading and rendering (bundled in at build time). |
-| `python/` | PyPI package `anymcpapp`: the opt-in Python server (FastMCP) that hosts anywidget classes, `anymcpapp export`, and Python ports of `anymcpapp scaffold` / `anymcpapp mcpb` (`_scaffold.py`, `_mcpb.py`; extras `scaffold` and `mcpb` add jinja2). |
+| `python/` | PyPI package `anymcpapp`: the opt-in Python server (FastMCP) that hosts anywidget classes, `anymcpapp export`, and Python ports of `anymcpapp scaffold` / `anymcpapp mcpb` (`_scaffold.py`, `_mcpb.py`). |
 | `templates/` | the Jinja templates of `anymcpapp scaffold` (`serverless/`) and `anymcpapp mcpb` (`mcpb/`), the one copy both implementations render. They stick to the syntax Jinja2 and nunjucks share (no list `+`, no `is not`). Package builds copy them in (`js/packages/*/dist/templates/`, `python/src/anymcpapp/_templates/`); from a checkout they are read in place. |
 | `examples/` | example widgets, one directory each: `counter/` (used by the e2e tests), and `bar-chart/` and `todo-list/`, each published as `anymcpapp-example-<name>` on PyPI (`python/`) and npm (`exported/`) by `release.py`. See [`examples/README.md`](../examples/README.md). |
 | `e2e/` | end-to-end tests: `run.py` (npx, static-site and Python servers + runtime in Chromium/Firefox/WebKit under Claude's and the spec's CSP) and `serverless/run.sh` (every scaffold target in its platform's local runtime). |
@@ -33,8 +33,7 @@ Running from a checkout instead of the published packages:
 
 - `node js/dist/cli.js …` in place of `npx anymcpapp …` (after `pnpm run build:all`; `scaffold` and
   `mcpb` run the workspace's `js/packages/*/dist`).
-- `uv run --project python anymcpapp …` in place of `uvx anymcpapp …` (the dev group includes
-  jinja2, so `scaffold` and `mcpb` work without `--extra`).
+- `uv run --project python anymcpapp …` in place of `uvx anymcpapp …`.
 
 ## Publishing
 
@@ -140,7 +139,7 @@ tar tzf dist/*.tar.gz | grep -E "static/anymcpapp.js|_templates/serverless/_comm
 uvx --from ./dist/anymcpapp-*-py3-none-any.whl anymcpapp --help   # smoke-test the CLI from the wheel
 # scaffold from the wheel, outside the checkout (inside it, templates/ would be read instead):
 WHL="$PWD/$(ls dist/*.whl)" WIDGET="$PWD/../examples/counter/exported/counter.widget.json"
-(cd "$(mktemp -d)" && uvx -p 3.12 --from "${WHL}[scaffold]" anymcpapp scaffold deno "$WIDGET" --out p && ls p)
+(cd "$(mktemp -d)" && uvx -p 3.12 --from "$WHL" anymcpapp scaffold deno "$WIDGET" --out p && ls p)
 
 # Optional dry run on TestPyPI:
 uv publish --publish-url https://test.pypi.org/legacy/ --token "$TEST_PYPI_TOKEN"
@@ -153,8 +152,6 @@ uv publish --token "$PYPI_TOKEN"           # or UV_PUBLISH_TOKEN; no token neede
   the gitignored `static/anymcpapp.js` and `_templates/` end up in the wheel. It also means a
   stale runtime or templates from an old JS build ship silently, which is why the JS build comes
   first. The tests won't catch stale templates: from a checkout they read `templates/` directly.
-- The `scaffold` and `mcpb` extras only add jinja2. Without them, `anymcpapp scaffold|mcpb` exits
-  with a message naming the extra.
 - PyPI won't accept the same version twice, even after you delete it. If something is wrong,
   bump the version.
 - For CI, prefer [trusted publishing](https://docs.pypi.org/trusted-publishers/) (GitHub
@@ -168,5 +165,5 @@ uv publish --token "$PYPI_TOKEN"           # or UV_PUBLISH_TOKEN; no token neede
   npx fallback is exercised:
   - `npx -y anymcpapp@<version> scaffold deno <widget.json> --out /tmp/p`
   - `npx -y anymcpapp@<version> mcpb node <widget.json>`
-  - `uvx --from 'anymcpapp[scaffold,mcpb]==<version>' anymcpapp scaffold deno <widget.json> --out /tmp/q`
+  - `uvx anymcpapp@<version> scaffold deno <widget.json> --out /tmp/q`
 - Create a GitHub release from the tag.

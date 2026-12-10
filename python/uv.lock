@@ -43,6 +43,7 @@ version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "anywidget" },
+    { name = "jinja2" },
     { name = "mcp" },
     { name = "starlette", version = "1.7.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "starlette", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -51,37 +52,23 @@ dependencies = [
     { name = "wsproto" },
 ]
 
-[package.optional-dependencies]
-mcpb = [
-    { name = "jinja2" },
-]
-scaffold = [
-    { name = "jinja2" },
-]
-
 [package.dev-dependencies]
 dev = [
-    { name = "jinja2" },
     { name = "pytest" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "anywidget", specifier = ">=0.9" },
-    { name = "jinja2", marker = "extra == 'mcpb'", specifier = ">=3.1" },
-    { name = "jinja2", marker = "extra == 'scaffold'", specifier = ">=3.1" },
+    { name = "jinja2", specifier = ">=3.1" },
     { name = "mcp", specifier = ">=1.26,<2" },
     { name = "starlette", specifier = ">=0.46" },
     { name = "uvicorn", specifier = ">=0.34" },
     { name = "wsproto", specifier = ">=1.2" },
 ]
-provides-extras = ["scaffold", "mcpb"]
 
 [package.metadata.requires-dev]
-dev = [
-    { name = "jinja2", specifier = ">=3.1" },
-    { name = "pytest", specifier = ">=9.2.0" },
-]
+dev = [{ name = "pytest", specifier = ">=9.2.0" }]
 
 [[package]]
 name = "anywidget"
