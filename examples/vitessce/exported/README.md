@@ -18,6 +18,22 @@ also be used without this package's command, straight from the npm CDN:
 npx -y anymcpapp npm:anymcpapp-example-vitessce/vitessce.widget.json
 ```
 
+**Deploy it** to a serverless platform's free tier (for Claude.ai and other clients that only
+connect over HTTP), or **package it** as a double-clickable Claude Desktop extension:
+
+```sh
+npx -y anymcpapp-example-vitessce scaffold cloudflare   # or: aws, vercel, netlify, deno, gcp → ./anymcpapp-cloudflare
+npx -y anymcpapp-example-vitessce mcpb node             # → anymcpapp-example-vitessce.mcpb (the server, bundled; nothing to install)
+```
+
+These run `npx anymcpapp scaffold` / `npx anymcpapp mcpb` with this package's widget, and take
+their options (`--state`, `--push`, `--proxy`, `--out`, ...). Without this package, use the CDN:
+
+```sh
+npx -y anymcpapp scaffold cloudflare npm:anymcpapp-example-vitessce/vitessce.widget.json
+npx -y anymcpapp mcpb node npm:anymcpapp-example-vitessce/vitessce.widget.json
+```
+
 The view fetches data from vitessce.io (or a subdomain), AWS S3, Google Cloud Storage and
 Cloudflare R2 (`*.r2.dev`, `*.r2.cloudflarestorage.com`): those origins are declared in the
 manifest's `csp`, and the host blocks everything else. Zarr stores on other public https hosts are
@@ -25,7 +41,8 @@ read through the server's fetch proxy, which is opt-in:
 
 ```sh
 npx -y anymcpapp-example-vitessce --proxy
-npx anymcpapp scaffold cloudflare npm:anymcpapp-example-vitessce/vitessce.widget.json --proxy
+npx -y anymcpapp-example-vitessce scaffold cloudflare --proxy
+npx -y anymcpapp-example-vitessce mcpb node --proxy
 ```
 
 See the [Python package's README](https://pypi.org/project/anymcpapp-example-vitessce/) for details.

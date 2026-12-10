@@ -13,7 +13,7 @@
     "*.widget.json"
   ],
   "dependencies": {
-    "anymcpapp": "^0.1.1"
+    "anymcpapp": "^0.3.0"
   },
   "engines": {
     "node": ">=20"

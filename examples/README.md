@@ -18,7 +18,8 @@ Each published example has the same layout:
       __init__.py           the anywidget class (+ main())
       widget.js, widget.css its front-end module, loaded with _esm = Path(...)
   exported/                 npm package anymcpapp-example-<example>
-    package.json, bin.mjs   bin runs `anymcpapp [options] <this directory>`
+    package.json, bin.mjs   bin runs `anymcpapp [command] [options] <this directory>`
+                            (serve, static, bundle, scaffold, mcpb; named after the package)
     <tool>.js/.css/.widget.json   written by `anymcpapp export` (don't edit by hand)
 ```
 
@@ -32,11 +33,22 @@ uvx anymcpapp-example-bar-chart --stdio      # Python server (validators/observe
 npx -y anymcpapp-example-bar-chart           # frontend-only server (stateless)
 ```
 
+Deploy one to a serverless free tier, or package it for Claude Desktop, with the `scaffold` and
+`mcpb` commands of the anymcpapp CLIs (see each example's README):
+
+```sh
+npx -y anymcpapp-example-bar-chart scaffold cloudflare   # → anymcpapp-cloudflare/ (or aws, vercel, netlify, deno, gcp)
+npx -y anymcpapp-example-bar-chart mcpb node             # → anymcpapp-example-bar-chart.mcpb (frontend-only server)
+uvx anymcpapp mcpb python anymcpapp_example_bar_chart:BarChart --with anymcpapp-example-bar-chart \
+  --name anymcpapp-example-bar-chart                     # → the same, with the Python server
+```
+
 From this checkout, without publishing:
 
 ```sh
 uv run --with-editable python --with-editable examples/bar-chart/python anymcpapp-example-bar-chart --stdio
-node js/dist/cli.js examples/bar-chart/exported    # after building js/
+node js/dist/cli.js examples/bar-chart/exported    # after building js/ (pnpm run build:all)
+node js/dist/cli.js scaffold cloudflare examples/bar-chart/exported --out /tmp/bar-chart-cloudflare
 ```
 
 ## Release

@@ -14,6 +14,16 @@ claude mcp add bar-chart -- uvx anymcpapp-example-bar-chart --stdio
 
 It accepts every `anymcpapp serve` option (`--host`, `--port`, `--public-url`, `--stdio`).
 
+**As a Claude Desktop extension:** a double-clickable `.mcpb` bundle of this Python server. Claude
+Desktop installs Python, anymcpapp and this package with uv the first time it runs:
+
+```sh
+uvx anymcpapp mcpb python anymcpapp_example_bar_chart:BarChart --with anymcpapp-example-bar-chart --name anymcpapp-example-bar-chart
+```
+
+For a serverless deployment (frontend-only, so without the validator and in-place
+`anymcpapp_set_state` of the Python server), see the npm package: `npx -y anymcpapp-example-bar-chart scaffold cloudflare`.
+
 **In a notebook:**
 
 ```python

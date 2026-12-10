@@ -14,6 +14,16 @@ claude mcp add todo-list -- uvx anymcpapp-example-todo-list --stdio
 
 It accepts every `anymcpapp serve` option (`--host`, `--port`, `--public-url`, `--stdio`).
 
+**As a Claude Desktop extension:** a double-clickable `.mcpb` bundle of this Python server. Claude
+Desktop installs Python, anymcpapp and this package with uv the first time it runs:
+
+```sh
+uvx anymcpapp mcpb python anymcpapp_example_todo_list:TodoList --with anymcpapp-example-todo-list --name anymcpapp-example-todo-list
+```
+
+For a serverless deployment (frontend-only, so without the validator and in-place
+`anymcpapp_set_state` of the Python server), see the npm package: `npx -y anymcpapp-example-todo-list scaffold cloudflare`.
+
 **In a notebook:**
 
 ```python

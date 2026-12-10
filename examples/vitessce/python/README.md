@@ -20,6 +20,16 @@ claude mcp add vitessce -- uvx anymcpapp-example-vitessce --stdio
 
 It accepts every `anymcpapp serve` option (`--host`, `--port`, `--public-url`, `--stdio`).
 
+**As a Claude Desktop extension:** a double-clickable `.mcpb` bundle of this Python server. Claude
+Desktop installs Python, anymcpapp and this package with uv the first time it runs:
+
+```sh
+uvx anymcpapp mcpb python anymcpapp_example_vitessce:Vitessce --with anymcpapp-example-vitessce --name anymcpapp-example-vitessce
+```
+
+For a serverless deployment (frontend-only, so without the validator and in-place
+`anymcpapp_set_state` of the Python server), see the npm package: `npx -y anymcpapp-example-vitessce scaffold cloudflare`.
+
 **In a notebook:**
 
 ```python
@@ -51,8 +61,8 @@ gives Vitessce a store for each one, whose `get` / `getRange` call
 `experimental.invoke("anymcpapp_fetch", ...)`, batching up to 32 requests per call:
 
 - **Python server:** answered by `Vitessce.anymcpapp_fetch` (an `@anywidget.experimental.command`).
-- **npx / serverless:** answered by the server's fetch proxy, which is opt-in: `npx anymcpapp --proxy`,
-  or `anymcpapp scaffold <target> --proxy`. Without it, the view says which stores it couldn't read.
+- **npx / serverless / `.mcpb`:** answered by the server's fetch proxy, which is opt-in: `npx anymcpapp --proxy`,
+  `anymcpapp scaffold <target> --proxy` or `anymcpapp mcpb node --proxy`. Without it, the view says which stores it couldn't read.
 
 Other file types (CSV, JSON, OME-TIFF, ...) and `*Url` options must be on the hosts above. The
 Python server rejects a config with other URLs, and the view shows a warning listing them.
