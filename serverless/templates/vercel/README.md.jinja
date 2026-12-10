@@ -2,9 +2,22 @@
 {% block title %}Vercel Functions{% endblock %}
 {% block free %}Hobby plan (personal, non-commercial use): 1M function invocations/month, no card required.{% endblock %}
 {% block deploy -%}
-1. `npx vercel login`.
-2. `npm run deploy` (the first run asks to create/link a project).
+4. `npx vercel login`.
+5. `npm run deploy`. The first run asks to create (or link) a project; name it `{{ name }}` to get
+   the URL below. The link is saved in `.vercel/` in this directory.
 
-Or push this directory to GitHub and import it at https://vercel.com/new: it deploys on every push.
+Or push this directory to GitHub and import it at https://vercel.com/new: it deploys now and on
+every push.
+{%- endblock %}
+{% block update -%}
+4. `npm run deploy` again from this directory (it reuses the project linked in `.vercel/`;
+   elsewhere, run `npx vercel link` first), or, if you imported a repository, commit and push. The
+   production URL stays the same.
+{%- endblock %}
+{% block stop -%}
+1. `npx vercel project rm <project>` (the name you gave the project on the first deploy, e.g. `{{ name }}`) and
+   confirm, or in https://vercel.com open the project, then *Settings → General → Delete Project*.
+   This deletes all its deployments and URLs.
+2. Optionally, delete `.vercel/` here, which still points at the deleted project.
 {%- endblock %}
 {% block url %}https://{{ name }}.vercel.app/mcp (or `/api/mcp`){% endblock %}

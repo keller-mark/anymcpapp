@@ -45,6 +45,15 @@ Options:
                          model can change them in place (anymcpapp_get_state/_set_state);
                          views then poll the server
   --sync-interval <ms>   with --state: how often views poll (default 2000; 0: never)
+  --local-state          keep each widget's state in the user's browser (localStorage, under
+                         its instance id) so it survives a page reload; nothing is stored on
+                         the server. Cannot be combined with --state
+  --allow-shared-state   UNSAFE except on a single-user machine. With --state --http,
+                         anonymous HTTP callers (all of them: the CLI has no auth) share one
+                         state scope: anyone who can reach the server and holds a widget's
+                         instance id can read and change it. Without it, --http --state keeps
+                         no state (widgets are stateless). Not needed for stdio, where each
+                         connection has its own scope
   --proxy                let views fetch public https URLs their CSP blocks through this
                          server (experimental.invoke("anymcpapp_fetch", ...); see USAGE)
   --out <path>           static: output directory (default site);
@@ -76,6 +85,8 @@ async function main() {
       name: { type: "string" },
       state: { type: "boolean", default: false },
       "sync-interval": { type: "string" },
+      "allow-shared-state": { type: "boolean", default: false },
+      "local-state": { type: "boolean", default: false },
       proxy: { type: "boolean", default: false },
       out: { type: "string" },
       force: { type: "boolean", default: false },
@@ -110,6 +121,22 @@ async function main() {
     return;
   }
 
+  if (values["local-state"] && values.state) {
+    throw new Error("--local-state and --state are mutually exclusive: pick browser-local or server-side state");
+  }
+  const allowSharedState = values["allow-shared-state"];
+  if (allowSharedState && !values.state) throw new Error("--allow-shared-state needs --state");
+  if (values.state && !values.http && allowSharedState) {
+    console.error("[anymcpapp] --allow-shared-state has no effect over stdio (each connection has its own scope)");
+  }
+  if (values.state && values.http && !allowSharedState) {
+    console.error(
+      "[anymcpapp] note: --state over --http keeps no state for anonymous requests, which is every request here " +
+        "(the CLI has no authentication), so widgets are stateless. On a machine only you use, add " +
+        "--allow-shared-state; to serve several users, use createAnyMcpApp with authentication or a `scope`.",
+    );
+  }
+
   const publicUrl = values["public-url"];
   const allowedHosts = values.http
     ? ["localhost", "127.0.0.1", "[::1]", ...(publicUrl ? [new URL(publicUrl).hostname] : [])]
@@ -120,6 +147,9 @@ async function main() {
     publicUrl,
     allowedHosts: values.host === "0.0.0.0" ? undefined : allowedHosts,
     state: values.state ? memoryStore() : false,
+    localState: values["local-state"],
+    // Only over HTTP: stdio connections are scoped on their own (and the warning would be noise).
+    allowSharedState: values.state && values.http && allowSharedState,
     syncIntervalMs: values["sync-interval"] === undefined ? undefined : Number(values["sync-interval"]),
     commands: values.proxy ? { [FETCH_COMMAND]: fetchProxy() } : undefined,
   });

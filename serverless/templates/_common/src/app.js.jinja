@@ -1,6 +1,14 @@
 {% if not state -%}
 // The MCP server: one tool + UI resource per widget, stateless and frontend-only. To change a
 // displayed widget, the model calls its tool again, which shows a new copy with the new state.
+{%- if local_state %}
+//
+// Local state (scaffolded with --local-state): each view keeps its widget's state in the user's
+// browser (localStorage, under the instance id) and reads it back when the host shows the same
+// widget again, e.g. after a page reload. Nothing is stored here. Whether a reload keeps it
+// depends on the host's sandbox origin.
+//
+{%- endif %}
 // For in-place changes (anymcpapp_get_state / anymcpapp_set_state), scaffold again with --state
 // (and --push on Cloudflare or Deno Deploy, so views wait for a WebSocket ring instead of polling);
 // see the anymcpapp USAGE.
@@ -8,6 +16,19 @@
 // The MCP server: one tool + UI resource per widget, with server-side state (scaffolded with
 // --state{% if push %} --push{% endif %}). The model reads and changes displayed widgets in place with
 // anymcpapp_get_state / anymcpapp_set_state; each user change is stored.
+//
+// State is stored per user: under the caller's authenticated identity, or the `scope` below.
+{%- if allow_shared_state %}
+// WARNING: scaffolded with --allow-shared-state. Every anonymous caller shares ONE state scope:
+// anyone who can reach this endpoint and holds a widget's instance id can read and change it, so
+// one user's widget state can leak into another user's chat. Only for local testing or an
+// endpoint that only you can reach. To serve several users, remove `allowSharedState` and add
+// authentication or a per-user `scope`.
+{%- else %}
+// This endpoint has no authentication, so anonymous callers get stateless widgets until you add
+// authentication or a `scope` returning a verified, per-user id. Never return a value several
+// users share: they could read and change each other's widgets.
+{%- endif %}
 {%- if push %}
 // Views hold a WebSocket open and sync when the server rings it after a change (they poll only
 // while the socket is down).
@@ -60,6 +81,14 @@ export const app = createAnyMcpApp(widgets, {
 {%- if push %}
   push: memoryPushHub(),
 {%- endif %}
+{%- endif %}
+{%- if local_state %}
+  localState: true,
+{%- endif %}
+{%- if state and allow_shared_state %}
+  allowSharedState: true, // UNSAFE for more than one user: see the warning above
+{%- elif state %}
+  // scope: (ctx) => verifiedUserId(ctx), // a stable id unique to one user, or undefined
 {%- endif %}
 {%- if proxy %}
   commands: {

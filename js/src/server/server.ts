@@ -17,8 +17,9 @@
  *
  * Stored state is scoped: every record lives under the scope of the connection that displayed it
  * (see `AnyMcpAppOptions.scope`), and a caller in another scope cannot read, change, or restore
- * it, even with the instance id. Widgets that need Python (validators, observers, commands) use
- * the Python server.
+ * it, even with the instance id. A caller with no scope of its own (anonymous HTTP, unless
+ * `allowSharedState`) gets no server-side state at all: its widgets are stateless. Widgets that
+ * need Python (validators, observers, commands) use the Python server.
  */
 import { fromJsonSchema, McpServer, createMcpHandler, type CallToolResult, type McpRequestContext } from "@modelcontextprotocol/server";
 import {
@@ -84,6 +85,15 @@ export interface AnyMcpAppOptions {
    * store (`keyValueStore(...)`).
    */
   state?: StateStore | false;
+  /**
+   * Opt-in, and mutually exclusive with `state`: widgets stay frontend-only, but each view keeps
+   * its widget's state in the browser's `localStorage` under the instance id and reads it back
+   * when the host displays the same instance again (e.g. replays the tool result after the chat
+   * page is reloaded). Nothing is stored on the server, so no per-user scope is needed. Whether a
+   * reload keeps it depends on the host's sandbox origin; the model's changes still go through
+   * the view's app tools or a new widget tool call.
+   */
+  localState?: boolean;
   /** How often the view polls for the model's changes (ms), backing off when idle. 0: never. Default 2000. */
   syncIntervalMs?: number;
   /**
@@ -98,14 +108,23 @@ export interface AnyMcpAppOptions {
   /**
    * Who may reach a stored widget. Each record is stored under the scope of the caller that
    * displayed it, and only callers with the same scope can read, change, or restore it. Return a
-   * stable string per user/session (e.g. from a header your platform's auth sets), or `undefined`
-   * for the default:
+   * stable string unique to one user (e.g. a verified user id your platform's auth sets), or
+   * `undefined` for the default:
    *   - authenticated HTTP (`authInfo`): the client id and subject (`extra.sub`) of the token;
-   *   - anonymous HTTP: one shared scope; the unguessable instance id is the only boundary
-   *     (HTTP MCP is per-request, so there is no transport session to bind to);
-   *   - stdio and other `createServer()` connections: that connection.
+   *   - stdio and other `createServer()` connections: that connection;
+   *   - anonymous HTTP: none, so nothing is stored for that caller and its widgets are stateless
+   *     (HTTP MCP is per-request: there is no transport session to bind to). See `allowSharedState`.
+   * Never return a value that several users share: they could read and change each other's widgets.
    */
   scope?: (ctx: McpRequestContext | undefined) => string | undefined;
+  /**
+   * UNSAFE outside single-user deployments. Lets anonymous HTTP callers (no `authInfo`, no
+   * `scope` result) use server-side state in one scope shared by everyone who can reach the
+   * endpoint: any of them holding a widget's instance id can read and change it, so one user's
+   * widget state can leak into another's session. Only for local development or an endpoint
+   * that only you can reach. Default `false`: such callers get stateless widgets.
+   */
+  allowSharedState?: boolean;
   /**
    * Opt-in server commands, by name: `experimental.invoke(name, msg, { buffers })` in a view runs
    * `commands[name]` here (in JS) through the app-only `anymcpapp_invoke` tool, with or without
@@ -121,16 +140,34 @@ const COMMAND_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
 /** Instance ids are 128 random bits as 32 hex digits; anything else is never stored or looked up. */
 const INSTANCE_ID = /^[0-9a-f]{32}$/;
 
-/** The default scope of a connection (see `AnyMcpAppOptions.scope`). */
-export function defaultScope(ctx: McpRequestContext | undefined): string {
+/** The scope every anonymous HTTP caller shares when `allowSharedState` is on. */
+export const SHARED_SCOPE = "shared:anonymous-http";
+
+/**
+ * The default scope of a connection (see `AnyMcpAppOptions.scope`), or `undefined` when it has
+ * none: an anonymous HTTP caller, unless `allowSharedState`.
+ */
+export function defaultScope(
+  ctx: McpRequestContext | undefined,
+  { allowSharedState = false }: { allowSharedState?: boolean } = {},
+): string | undefined {
   const auth = ctx?.authInfo;
   if (auth) {
     const sub = (auth.extra as Record<string, unknown> | undefined)?.sub;
     return `auth:${JSON.stringify([auth.clientId ?? null, typeof sub === "string" ? sub : null])}`;
   }
-  if (ctx?.requestInfo) return "http";
+  if (ctx?.requestInfo) return allowSharedState ? SHARED_SCOPE : undefined;
   return `connection:${crypto.randomUUID()}`;
 }
+
+export const SHARED_STATE_WARNING =
+  "allowSharedState is on: anonymous HTTP callers share one state scope, so anyone who can reach " +
+  "this endpoint and holds a widget's instance id can read and change it. Use it only for local " +
+  "development or an endpoint that only you can reach.";
+
+const NO_SCOPE_NOTICE =
+  "server-side state is off for anonymous HTTP requests: there is no per-user scope to store it " +
+  "under, so their widgets are stateless. Add authentication or a `scope` option to enable it.";
 
 /** A state store restricted to one scope: keys are prefixed with a hash of the scope. */
 interface Scope {
@@ -249,6 +286,12 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
   const syncIntervalMs = options.syncIntervalMs ?? SYNC_INTERVAL_MS;
   const push = options.push || null;
   if (push && !store) throw new Error("`push` needs server-side state (`state`)");
+  const localState = options.localState === true;
+  if (localState && store) throw new Error("`localState` and `state` are mutually exclusive: pick browser-local or server-side state");
+  const allowSharedState = options.allowSharedState === true;
+  if (allowSharedState && !store) throw new Error("`allowSharedState` needs server-side state (`state`)");
+  if (allowSharedState) console.warn(`[anymcpapp] WARNING: ${SHARED_STATE_WARNING}`);
+  let noticedNoScope = false;
   const commands = new Map(Object.entries(options.commands ?? {}));
   for (const [name, fn] of commands) {
     if (!COMMAND_NAME.test(name)) throw new Error(`invalid command name ${JSON.stringify(name)}`);
@@ -340,6 +383,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
       state_schema: w.inputSchema ?? ANY_OBJECT_SCHEMA,
     };
     if (backend) Object.assign(payload, { python: false, sync_interval_ms: syncIntervalMs });
+    else if (localState) payload.local_state = true;
     if (commands.size) payload.commands = [...commands.keys()];
     if (scope && push && base) payload.push_url = `${toWs(base)}${PUSH_PREFIX}${await pushChannel(await scope.key(instance))}`;
     const summary = truncate(JSON.stringify(state));
@@ -381,7 +425,10 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
         dirty = true;
       }
       // "custom" (model.send): nothing runs server-side here, so there is no reply.
-      const messages = Object.keys(pending).length ? [updateMessage(pending)] : [];
+      // A full sync (a view that just mounted, maybe from a replayed tool result) gets the whole
+      // state, which already includes the pending keys.
+      const full = data.method === "sync" && data.full === true;
+      const messages = full ? [updateMessage(decodeState(rec.state))] : Object.keys(pending).length ? [updateMessage(pending)] : [];
       if (rec.pending) {
         rec.pending = null;
         dirty = true;
@@ -529,10 +576,16 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
   /** `ctx`: the HTTP request context (`createMcpHandler` passes it); omitted for stdio and other connections. */
   function createServer(ctx?: McpRequestContext): McpServer {
     const server = new McpServer({ name: options.name ?? "anymcpapp", version: VERSION });
-    const scope = store ? scoped(store, options.scope?.(ctx) ?? defaultScope(ctx)) : null;
+    // No scope (anonymous HTTP without allowSharedState): this caller gets stateless widgets.
+    const scopeName = store ? (options.scope?.(ctx) ?? defaultScope(ctx, { allowSharedState })) : undefined;
+    if (store && scopeName === undefined && !noticedNoScope) {
+      noticedNoScope = true;
+      console.warn(`[anymcpapp] ${NO_SCOPE_NOTICE}`);
+    }
+    const scope = store && scopeName !== undefined ? scoped(store, scopeName) : null;
     const base = baseUrl(publicUrl, ctx);
     // Views open their push socket at the base's ws(s) origin: the CSP must allow it.
-    const pushOrigin = push && base ? originOf(toWs(base)) : null;
+    const pushOrigin = push && scope && base ? originOf(toWs(base)) : null;
     if (scope) registerStateTools(server, scope);
     if (commands.size) registerInvokeTool(server, ctx);
     for (const w of widgets) {
@@ -542,7 +595,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
         toolDescriptionSuffix({
           widget: w.name,
           schema: w.inputSchema,
-          backend: store !== null,
+          backend: scope !== null,
           python: false,
           modelContext: w.modelContext !== false,
         });

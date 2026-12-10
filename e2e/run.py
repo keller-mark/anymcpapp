@@ -369,7 +369,7 @@ SERVERS = {
         npx_scenarios,
     ),
     "npx-state": (
-        [os.environ.get("NODE", "node"), str(ROOT / "js/dist/cli.js"), "--http", "--state", "--host", "127.0.0.1",
+        [os.environ.get("NODE", "node"), str(ROOT / "js/dist/cli.js"), "--http", "--state", "--allow-shared-state", "--host", "127.0.0.1",
          "--port", str(SERVER_PORT), "examples/counter/exported/clicker.widget.json"],
         functools.partial(npx_scenarios, stateless=False),
     ),

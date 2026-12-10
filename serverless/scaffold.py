@@ -5,13 +5,13 @@
 """Generate a deployable serverless project that serves anymcpapp widgets.
 
     uv run serverless/scaffold.py <target> <widget...> [--out DIR] [--name NAME] [--anymcpapp SPEC]
-        [--state] [--push] [--proxy] [--force]
+        [--state] [--push] [--allow-shared-state] [--local-state] [--proxy] [--force]
 
 Targets are the directories in ``templates/`` (cloudflare, aws, vercel, netlify, deno, gcp). Every
 ``*.jinja`` file under ``templates/_common/`` and ``templates/<target>/`` is rendered to the same
 relative path in the output directory, minus the ``.jinja`` suffix (target files win). Templates
 see ``name``, ``anymcpapp`` (the npm version spec), ``widgets`` (``name`` and ``summary``, the
-first line of the description), ``target``, ``state``, ``push`` and ``proxy`` (the opt-ins below),
+first line of the description), ``target``, ``state``, ``push``, ``allow_shared_state``, ``local_state`` and ``proxy`` (the opt-ins below),
 ``push_targets`` and ``proxy_limits``, plus a ``json`` filter.
 
 ``--state`` opts in to server-side state (``anymcpapp_get_state`` / ``anymcpapp_set_state``; views
@@ -19,6 +19,18 @@ poll). ``--push`` (implies ``--state``; only targets in ``PUSH_TARGETS``, whose 
 WebSockets) has views wait for a WebSocket ring instead of polling. On Cloudflare both use a
 SQLite-backed Durable Object declared in ``wrangler.jsonc``; elsewhere state lives in each function
 instance's memory.
+
+State is stored per user: under the caller's authenticated identity (or a ``scope`` you add to
+``src/app.js``). The generated endpoint is unauthenticated, so out of the box its anonymous callers
+get stateless widgets. ``--allow-shared-state`` (UNSAFE; needs ``--state`` or ``--push``) puts every
+anonymous caller in one shared scope instead, where anyone holding a widget's instance id can read
+and change it: only for local testing or an endpoint only you can reach. The script prints a
+warning when it is used.
+
+``--local-state`` (mutually exclusive with ``--state``, ``--push`` and ``--allow-shared-state``)
+keeps widgets frontend-only, but each view saves its widget's state in the user's browser
+(``localStorage``, under the instance id) and reads it back when the host replays the tool result,
+e.g. after a page reload. Nothing is stored server-side, so it needs no per-user scope.
 
 ``--proxy`` adds the fetch proxy command (``fetchProxy()``): a view's
 ``experimental.invoke("anymcpapp_fetch", ...)`` has the function fetch URLs the view's CSP blocks,
@@ -64,6 +76,20 @@ PROXY_LIMITS = {
     "netlify": (64, 3 * MIB),
     "vercel": (64, 2 * MIB),
 }
+
+
+SHARED_STATE_WARNING = """\
+WARNING: --allow-shared-state makes this deployment UNSAFE for more than one user.
+  Every anonymous caller of the endpoint shares one widget-state scope: anyone who can reach it and
+  holds a widget's instance id can read and change that widget, so one user's widget state can leak
+  into another user's chat session. Use it only for local testing or an endpoint that only you can
+  reach. To serve several users, drop the flag and add authentication or a per-user `scope` in
+  src/app.js (see the anymcpapp USAGE)."""
+
+STATE_SCOPE_NOTE = """\
+Note: server-side state is stored per user, and this endpoint has no authentication, so anonymous
+  callers get stateless widgets until you add authentication or a per-user `scope` in src/app.js
+  (see the anymcpapp USAGE). Never use a value several users share as the scope."""
 
 
 def default_anymcpapp_spec() -> str:
@@ -226,7 +252,13 @@ def render(target: str, context: dict[str, Any]) -> dict[str, str]:
 
 def scaffold(target: str, specs: list[str], out: Path, name: str | None = None,
              anymcpapp: str | None = None, force: bool = False,
-             state: bool = False, push: bool = False, proxy: bool = False) -> dict[str, str]:
+             state: bool = False, push: bool = False, proxy: bool = False,
+             allow_shared_state: bool = False, local_state: bool = False) -> dict[str, str]:
+    if local_state and (state or push or allow_shared_state):
+        raise ValueError("--local-state is mutually exclusive with --state, --push and --allow-shared-state "
+                         "(pick browser-local or server-side state)")
+    if allow_shared_state and not (state or push):
+        raise ValueError("--allow-shared-state needs --state (or --push)")
     if push and target not in PUSH_TARGETS:
         raise ValueError(
             f"--push needs a platform whose functions can hold WebSockets ({', '.join(PUSH_TARGETS)}); "
@@ -242,6 +274,8 @@ def scaffold(target: str, specs: list[str], out: Path, name: str | None = None,
         "target": target,
         "state": state or push,
         "push": push,
+        "allow_shared_state": allow_shared_state,
+        "local_state": local_state,
         "push_targets": PUSH_TARGETS,
         "proxy": proxy,
         "proxy_limits": {
@@ -269,6 +303,13 @@ def main(argv: list[str] | None = None) -> None:
                    help="server-side state: the model changes displayed widgets in place (views poll)")
     p.add_argument("--push", action="store_true",
                    help=f"with --state (implied): views wait for a WebSocket ring instead of polling ({', '.join(PUSH_TARGETS)} only)")
+    p.add_argument("--allow-shared-state", action="store_true",
+                   help="UNSAFE for more than one user. With --state/--push: anonymous callers share one widget-state "
+                        "scope, so anyone holding a widget's instance id can read and change it. Without it, anonymous "
+                        "callers get stateless widgets. Only for local testing or an endpoint only you can reach")
+    p.add_argument("--local-state", action="store_true",
+                   help="keep each widget's state in the user's browser (localStorage, under its instance id) so it "
+                        "survives a page reload; nothing is stored server-side. Not with --state/--push")
     p.add_argument("--proxy", action="store_true",
                    help="fetch proxy: views can have the function fetch URLs their CSP blocks "
                         "(experimental.invoke(\"anymcpapp_fetch\", ...))")
@@ -277,9 +318,14 @@ def main(argv: list[str] | None = None) -> None:
     out = Path(args.out or f"anymcpapp-{args.target}").resolve()
     try:
         scaffold(args.target, args.widgets, out, name=args.name, anymcpapp=args.anymcpapp, force=args.force,
-                 state=args.state, push=args.push, proxy=args.proxy)
+                 state=args.state, push=args.push, proxy=args.proxy, allow_shared_state=args.allow_shared_state,
+                 local_state=args.local_state)
     except ValueError as e:
         sys.exit(f"error: {e}")
+    if args.allow_shared_state:
+        print(SHARED_STATE_WARNING + "\n", file=sys.stderr)
+    elif args.state or args.push:
+        print(STATE_SCOPE_NOTE + "\n", file=sys.stderr)
     print(f"Wrote {out}\n\nNext:\n  cd {out}\n  npm install && npm run widgets\n\nThen see README.md there to deploy.")
 
 

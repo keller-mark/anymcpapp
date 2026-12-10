@@ -416,6 +416,11 @@ class AnyMcpApp:
         # (if any) is applied on top of them, as it was on the Python side.
         pending, inst.pending = inst.pending, []
         if data["method"] == "sync":
+            if data.get("full") is True:
+                # A view that just mounted, maybe from a replayed (stale) tool result: send everything.
+                state, buffer_paths, buffers = encode_state(inst.widget.get_state(key=inst.spec.state_keys))
+                full = {"data": {"method": "update", "state": state, "buffer_paths": buffer_paths}, "buffers": buffers}
+                pending = [*pending, full]
             return CallToolResult(content=[], structuredContent={"messages": pending})
         try:
             out = deliver(inst.widget, inst.capture, data, message.get("buffers") or [])

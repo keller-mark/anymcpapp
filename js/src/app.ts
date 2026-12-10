@@ -11,6 +11,7 @@
 import { applyDocumentTheme, applyHostFonts, applyHostStyleVariables } from "@modelcontextprotocol/ext-apps";
 import { base64ToDataView, bytesToBase64, removeBuffers, putBuffers } from "./buffers.ts";
 import { loadCss, loadModule, type LoadMethod } from "./loader.ts";
+import { loadLocalState, pruneLocalState, saveLocalState } from "./local.ts";
 import { McpModel, type ModelTransport } from "./model.ts";
 import { appToolDescriptions, appToolNames, validatePatch } from "./describe.ts";
 import {
@@ -59,6 +60,11 @@ export interface RuntimeOptions {
   modelContextMaxChars?: number;
   /** Module loader (override in tests). */
   loadModule?: typeof loadModule;
+  /**
+   * Backend widgets: how long to wait for the server's current state before the first render (ms).
+   * Past it the widget renders with the tool result's state and updates when the answer arrives.
+   */
+  hydrateTimeoutMs?: number;
 }
 
 export type RuntimeStatus = "waiting" | "loading" | "ready" | "error";
@@ -112,7 +118,7 @@ export class AnyMcpAppRuntime {
   #pingTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: RuntimeOptions) {
-    this.#opts = { modelContextDebounceMs: 750, modelContextMaxChars: 8000, loadModule, ...options };
+    this.#opts = { modelContextDebounceMs: 750, modelContextMaxChars: 8000, loadModule, hydrateTimeoutMs: 3000, ...options };
   }
 
   /** Register handlers and connect to the host. Handlers are set before connect() so no event is missed. */
@@ -149,8 +155,10 @@ export class AnyMcpAppRuntime {
       console.warn(`[anymcpapp] protocol version mismatch: server ${payload.version}, runtime ${PROTOCOL_VERSION}`);
     }
 
-    // Same instance again (e.g. the host re-sent the result): just sync state.
+    // Same instance again (e.g. the host re-sent the result): just sync state. With local state
+    // the view's own state is newer than the result's, so keep it.
     if (this.#payload?.instance === payload.instance && this.state.model) {
+      if (payload.backend === false && payload.local_state === true) return;
       const state = { ...payload.state };
       putBuffers(state, payload.buffer_paths, payload.buffers);
       this.state.model.applyRemote(state);
@@ -168,17 +176,34 @@ export class AnyMcpAppRuntime {
       putBuffers(state, payload.buffer_paths, payload.buffers);
       const backend = payload.backend !== false;
       const python = backend && payload.python !== false;
+      // Local state (frontend-only): start from this instance's saved state, if the browser kept it.
+      const local = !backend && payload.local_state === true;
+      let restored = false;
+      if (local) {
+        pruneLocalState();
+        const saved = loadLocalState(payload.widget, payload.instance);
+        if (saved) {
+          Object.assign(state, saved);
+          restored = true;
+        }
+      }
       const model = new McpModel(state, backend ? this.#transport(payload) : null, {
         onStateChange: (s) => {
+          if (local) saveLocalState(payload.widget, payload.instance, s);
           this.#scheduleModelContext(s);
           if (payload.sync_interval_ms) this.#syncDelay = payload.sync_interval_ms; // active again: poll sooner
         },
         onError: (e) => console.error("[anymcpapp] backend round trip failed", e),
       });
 
+      // Hosts replay the widget tool's original result when the chat is reloaded, so
+      // `payload.state` may be stale: fetch the stored state (in parallel with loading the
+      // module) so the widget first renders with it. A late answer still applies as changes.
+      const hydrated = backend ? this.#hydrate(model) : Promise.resolve();
       loadCss(payload.css, `anymcpapp-css-${payload.widget}`);
       const { module, method } = await this.#opts.loadModule(payload.esm);
       const def = await resolveWidget(module);
+      await hydrated;
 
       const el = document.createElement("div");
       el.className = "anymcpapp-widget";
@@ -195,9 +220,17 @@ export class AnyMcpAppRuntime {
       } satisfies RuntimeState);
       this.#opts.app.sendToolListChanged?.().catch(() => {}); // our app tools now exist
       if (backend) this.#startSync(payload, model);
+      if (restored) this.#scheduleModelContext(model.snapshot()); // the model only knows the original state
     } catch (e) {
       this.#fail(e instanceof AggregateError ? `${e.message}: ${e.errors.map(String).join("; ")}` : String(e));
     }
+  }
+
+  /** Full sync before mounting, waiting at most `hydrateTimeoutMs`. Never rejects (sync reports its own errors). */
+  #hydrate(model: McpModel): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((resolve) => (timer = setTimeout(resolve, this.#opts.hydrateTimeoutMs)));
+    return Promise.race([model.sync({ full: true }).then(() => {}), timeout]).finally(() => clearTimeout(timer));
   }
 
   #transport(payload: WidgetPayload): ModelTransport {

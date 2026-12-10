@@ -44,7 +44,8 @@ for t in "${TARGETS[@]}"; do
   dir="$WORK/$t"
   rm -rf "$dir"
   base="${t%-push}"
-  flags=(); [ "$base" = "$t" ] || flags=(--push)
+  # The push checks call the local endpoint anonymously: state needs the (unsafe, local-only) shared scope.
+  flags=(); [ "$base" = "$t" ] || flags=(--push --allow-shared-state)
   uv run -q "$ROOT/serverless/scaffold.py" "$base" "${WIDGETS[@]}" --out "$dir" --anymcpapp "file:$WORK/anymcpapp.tgz" ${flags[@]+"${flags[@]}"} >/dev/null
   (cd "$dir" && npm install --no-audit --no-fund --loglevel=error && npm run widgets) >"$WORK/$t.install.log" 2>&1
   ok=1

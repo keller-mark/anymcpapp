@@ -2,10 +2,10 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client, InMemoryTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { RESULT_KEY } from "../src/protocol.ts";
 import { loadManifest, loadWidgetSpec, serveHttp } from "../src/server/node.ts";
-import { createAnyMcpApp, type AnyMcpAppOptions } from "../src/server/server.ts";
+import { createAnyMcpApp, SHARED_SCOPE, type AnyMcpAppOptions } from "../src/server/server.ts";
 import { keyValueStore, memoryStore } from "../src/server/state.ts";
 import type { WidgetDefinition } from "../src/server/widget.ts";
 
@@ -130,13 +130,54 @@ describe("frontend-only server", () => {
     expect(bad.status).toBe(403);
   });
 
+  it("local state: asks frontend-only views to keep state in the browser; exclusive with server-side state", async () => {
+    const { client } = await connectWith([counter], { localState: true });
+    const res: any = await client.callTool({ name: "counter", arguments: { count: 2 } });
+    expect(res.structuredContent[RESULT_KEY]).toMatchObject({ backend: false, local_state: true });
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["counter"]);
+    const { client: plain } = await connectWith([counter], {});
+    expect(((await plain.callTool({ name: "counter", arguments: {} })) as any).structuredContent[RESULT_KEY].local_state).toBeUndefined();
+    expect(() => createAnyMcpApp([counter], { runtimeJs: "", localState: true, state: memoryStore() })).toThrow(/mutually exclusive/);
+  });
+
   it("rejects invalid definitions", () => {
     expect(() => createAnyMcpApp([{ ...counter, name: "bad name" }], { runtimeJs: "" })).toThrow(/invalid widget name/);
     expect(() => createAnyMcpApp([counter, counter], { runtimeJs: "" })).toThrow(/duplicate/);
   });
 
-  it("works over Streamable HTTP through the Node adapter", async () => {
-    const app = createAnyMcpApp([counter], { runtimeJs: RUNTIME, allowedHosts: ["127.0.0.1"], state: memoryStore() });
+  it("keeps no state for anonymous HTTP callers by default", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const kv = new Map<string, string>();
+    const store = keyValueStore({ get: async (k) => kv.get(k), put: async (k, v) => void kv.set(k, v) });
+    const app = createAnyMcpApp([counter], { runtimeJs: RUNTIME, allowedHosts: ["127.0.0.1"], state: store });
+    const server = await serveHttp(app, { host: "127.0.0.1", port: 0 });
+    const { port } = server.address() as { port: number };
+    try {
+      const client = new Client({ name: "test", version: "0" });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
+      const { tools } = await client.listTools();
+      expect(tools.map((t) => t.name)).toEqual(["counter"]); // no state tools
+      expect(tools[0].description).not.toContain("anymcpapp_set_state");
+      const res: any = await client.callTool({ name: "counter", arguments: { count: 5 } });
+      expect(res.structuredContent[RESULT_KEY]).toMatchObject({ backend: false, state: { count: 5 } });
+      expect(kv.size).toBe(0); // nothing stored
+      await expect(
+        client.callTool({ name: "anymcpapp_comm", arguments: { instance: "0".repeat(32), message: {} } }),
+      ).rejects.toThrow(/not found/);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("server-side state is off for anonymous HTTP requests"));
+      await client.close();
+    } finally {
+      server.close();
+      warn.mockRestore();
+    }
+  });
+
+  it("with allowSharedState (unsafe), anonymous HTTP callers share one scope, with a warning", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(() => createAnyMcpApp([counter], { runtimeJs: RUNTIME, allowSharedState: true })).toThrow(/needs server-side state/);
+    const app = createAnyMcpApp([counter], { runtimeJs: RUNTIME, allowedHosts: ["127.0.0.1"], state: memoryStore(), allowSharedState: true });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("WARNING: allowSharedState is on"));
+    warn.mockRestore();
     const server = await serveHttp(app, { host: "127.0.0.1", port: 0 });
     const { port } = server.address() as { port: number };
     try {
@@ -145,7 +186,7 @@ describe("frontend-only server", () => {
       const res: any = await client.callTool({ name: "counter", arguments: { count: 5 } });
       expect(res.structuredContent[RESULT_KEY].state).toEqual({ count: 5 });
       // Each HTTP request builds a fresh server: state must still be found by the next request
-      // (anonymous HTTP shares one scope), including from a second client.
+      // (the shared scope), including from a second client: this is exactly what makes it unsafe.
       const { instance } = res.structuredContent[RESULT_KEY];
       const other = new Client({ name: "other", version: "0" });
       await other.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
@@ -231,6 +272,16 @@ describe("server-side state (npx server)", () => {
     expect(await comm(client, { instance, message: sync })).toEqual({ messages: [] }); // delivered once
   });
 
+  it("a full sync returns the whole stored state (a view reloaded from the original tool result)", async () => {
+    const { client } = await connect([counter]);
+    const { instance } = await display(client, { count: 4 });
+    await comm(client, { instance, message: update({ count: 5 }) }); // the user's change, then a page reload
+    await client.callTool({ name: "anymcpapp_set_state", arguments: { instance, state: { label: "m" } } });
+    const full = { data: { method: "sync", full: true }, buffers: [] };
+    expect(await comm(client, { instance, message: full })).toEqual({ messages: [update({ count: 5, label: "m" })] });
+    expect(await comm(client, { instance, message: sync })).toEqual({ messages: [] }); // pending delivered with it
+  });
+
   it("a view update sent after the model's change wins for the keys it sets", async () => {
     const { client } = await connect([counter]);
     const { instance } = await display(client);
@@ -313,7 +364,8 @@ describe("server-side state (npx server)", () => {
     const { defaultScope } = await import("../src/server/server.ts");
     const req = new Request("https://w.example/mcp");
     const auth = (clientId: string, sub?: string) => ({ token: "t", clientId, scopes: [], extra: sub ? { sub } : undefined });
-    expect(defaultScope({ era: "modern", requestInfo: req })).toBe("http");
+    expect(defaultScope({ era: "modern", requestInfo: req })).toBeUndefined(); // anonymous HTTP: no scope
+    expect(defaultScope({ era: "modern", requestInfo: req }, { allowSharedState: true })).toBe(SHARED_SCOPE);
     expect(defaultScope({ era: "modern", requestInfo: req, authInfo: auth("c", "alice") })).not.toBe(
       defaultScope({ era: "modern", requestInfo: req, authInfo: auth("c", "bob") }),
     );

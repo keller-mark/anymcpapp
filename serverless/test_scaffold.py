@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -68,6 +69,12 @@ def test_generates_project(target, specs, tmp_path):
     readme = (out / "README.md").read_text()
     assert "- `counter`: A counter.\n- `remote`\n" in readme
     assert "Second line" not in readme and "{%" not in readme and "{{" not in readme
+    for heading in ("## Initial deployment\n", "## Update an existing deployment\n", "## Stop an existing deployment\n"):
+        assert heading in readme, heading
+    # each target fills in its own deploy / update / stop steps after the shared ones
+    assert re.search(r"\n4\. .+\n(.|\n)*## Connect", readme)
+    assert re.search(r"## Update an existing deployment\n(.|\n)*\n4\. ", readme)
+    assert re.search(r"## Stop an existing deployment\n\n1\. ", readme)
     assert 'name: "anymcpapp-counter"' in (out / "src/app.js").read_text()
 
     assert (out / "widgets/counter.js").read_text() == ESM
@@ -187,6 +194,62 @@ def test_cli_flags(specs, tmp_path):
     assert "memoryPushHub()" in (tmp_path / "d/src/app.js").read_text()
     with pytest.raises(SystemExit, match="--push needs"):
         sc.main(["vercel", *specs, "--push", "--out", str(tmp_path / "v")])
+
+
+@pytest.mark.parametrize("target", sorted(ENTRIES))
+def test_state_is_per_user_by_default(target, specs, tmp_path):
+    out = tmp_path / target
+    sc.scaffold(target, specs, out, state=True)
+    app = (out / "src/app.js").read_text()
+    assert "allowSharedState" not in app
+    assert "anonymous callers get stateless widgets" in app and "// scope:" in app
+    assert "anonymous callers\nget stateless widgets" in (out / "README.md").read_text()
+
+
+@pytest.mark.parametrize("target", sorted(ENTRIES))
+def test_allow_shared_state_is_opt_in_and_flagged(target, specs, tmp_path):
+    out = tmp_path / target
+    sc.scaffold(target, specs, out, state=True, allow_shared_state=True)
+    app = (out / "src/app.js").read_text()
+    assert "allowSharedState: true" in app and "WARNING: scaffolded with --allow-shared-state" in app
+    assert "**WARNING: scaffolded with `--allow-shared-state`" in (out / "README.md").read_text()
+
+
+def test_allow_shared_state_needs_state(specs, tmp_path):
+    with pytest.raises(ValueError, match="--allow-shared-state needs --state"):
+        sc.scaffold("cloudflare", specs, tmp_path / "c", allow_shared_state=True)
+    with pytest.raises(SystemExit, match="--allow-shared-state needs --state"):
+        sc.main(["cloudflare", *specs, "--allow-shared-state", "--out", str(tmp_path / "c2")])
+
+
+@pytest.mark.parametrize("target", sorted(ENTRIES))
+def test_local_state_opt_in(target, specs, tmp_path):
+    out = tmp_path / target
+    sc.scaffold(target, specs, out, local_state=True)
+    app = (out / "src/app.js").read_text()
+    assert "localState: true" in app and "state:" not in app.replace("localState:", "")
+    assert "Local state is on (`--local-state`)" in (out / "README.md").read_text()
+    sc.scaffold(target, specs, tmp_path / "plain")
+    assert "localState" not in (tmp_path / "plain/src/app.js").read_text()
+
+
+@pytest.mark.parametrize("flags", [{"state": True}, {"push": True}, {"state": True, "allow_shared_state": True}])
+def test_local_state_excludes_server_state(flags, specs, tmp_path):
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        sc.scaffold("cloudflare", specs, tmp_path / "c", local_state=True, **flags)
+    with pytest.raises(SystemExit, match="mutually exclusive"):
+        sc.main(["cloudflare", *specs, "--local-state", "--state", "--out", str(tmp_path / "c2")])
+
+
+def test_cli_warns_about_shared_state(specs, tmp_path, capsys):
+    sc.main(["cloudflare", *specs, "--push", "--allow-shared-state", "--out", str(tmp_path / "c")])
+    err = capsys.readouterr().err
+    assert "WARNING: --allow-shared-state makes this deployment UNSAFE" in err
+    sc.main(["cloudflare", *specs, "--state", "--out", str(tmp_path / "c2")])
+    err = capsys.readouterr().err
+    assert "WARNING" not in err and "anonymous\n  callers get stateless widgets" in err
+    sc.main(["cloudflare", *specs, "--out", str(tmp_path / "c3")])
+    assert capsys.readouterr().err == ""
 
 
 @pytest.mark.parametrize("target", sorted(ENTRIES))

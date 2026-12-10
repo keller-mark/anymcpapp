@@ -2,13 +2,25 @@
 {% block title %}Google Cloud Run functions{% endblock %}
 {% block free %}Always-free tier: 2M invocations/month (billing account required). Usage over it is billed, so consider a budget alert.{% endblock %}
 {% block deploy -%}
-Prerequisites: a Google Cloud project with billing enabled and the
-[gcloud CLI](https://cloud.google.com/sdk/docs/install) (`gcloud auth login && gcloud config set project <id>`).
+4. Install the [gcloud CLI](https://cloud.google.com/sdk/docs/install), then sign in and pick a
+   project with billing enabled: `gcloud auth login && gcloud config set project <id>`.
+5. `npm run deploy`. This creates the function `{{ name }}` in `us-central1` (change `--region` in
+   both the `deploy` and `destroy` scripts of `package.json` if you like); the first run offers to
+   enable the APIs it needs.
+6. Use the URL it prints, plus `/mcp`.
 
-1. `npm run deploy` (change `--region` in package.json if you like; the first run offers to enable the APIs it needs).
-2. Use the URL it prints, plus `/mcp`.
-
-If your organization forbids public (`allUsers`) access, `--allow-unauthenticated` fails; use a project outside that organization.
-`npm run destroy` removes the function.
+If your organization forbids public (`allUsers`) access, `--allow-unauthenticated` fails; use a
+project outside that organization.
+{%- endblock %}
+{% block update -%}
+4. `npm run deploy` again, with the same project selected. gcloud rolls out a new revision of the
+   function `{{ name }}`; the URL stays the same.
+{%- endblock %}
+{% block stop -%}
+1. `npm run destroy` (`gcloud functions delete`, with the same project selected) and confirm. This
+   deletes the function `{{ name }}` and its URL.
+2. Optionally, delete the source archives gcloud uploaded, in the `gcf-v2-sources-*` bucket in
+   Cloud Storage, and the container images in the `gcf-artifacts` repository in Artifact Registry;
+   they're small, but storage over the free tier is billed.
 {%- endblock %}
 {% block url %}the function URL gcloud prints + `/mcp`, e.g. `https://us-central1-<project>.cloudfunctions.net/{{ name }}/mcp`{% endblock %}

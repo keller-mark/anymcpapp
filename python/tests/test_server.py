@@ -229,6 +229,20 @@ async def test_payload_carries_state_schema_and_sync_interval():
         assert '"count": 3' in text and f"`{SET_STATE_TOOL}`" in text and payload["instance"] in text
 
 
+async def test_full_sync_returns_the_whole_state_for_a_reloaded_view():
+    app = make_app()
+    async with create_connected_server_and_client_session(app.mcp._mcp_server) as s:
+        instance = (await call(s, "counter", {})).structuredContent[RESULT_KEY]["instance"]
+        await comm(s, instance, {"method": "update", "state": {"count": 5}, "buffer_paths": []})  # user's change
+        # The page reloads and the host replays the original tool result: the view asks for everything.
+        out = await comm(s, instance, {"method": "sync", "full": True})
+        merged = {}
+        for m in out["messages"]:
+            merged.update(m["data"]["state"])
+        assert merged["count"] == 5 and merged["doubled"] == 10
+        assert (await comm(s, instance, {"method": "sync"}))["messages"] == []
+
+
 async def test_set_state_runs_python_and_reaches_the_view():
     app = make_app()
     async with create_connected_server_and_client_session(app.mcp._mcp_server) as s:

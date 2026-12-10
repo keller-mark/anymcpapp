@@ -137,14 +137,15 @@ export class McpModel<T extends State = State> implements AnyModel<T> {
 
   /**
    * Fetch changes the backend made on its own (e.g. the model set state server-side).
+   * `full`: fetch the backend's complete current state instead (see `CommData`).
    * Resolves to whether any state changed. No-op without a backend.
    */
-  sync(): Promise<boolean> {
+  sync({ full = false }: { full?: boolean } = {}): Promise<boolean> {
     const transport = this.#transport;
     if (!transport) return Promise.resolve(false);
     let changed = false;
     this.#queue = this.#queue
-      .then(() => transport.send({ method: "sync" }, []))
+      .then(() => transport.send(full ? { method: "sync", full: true } : { method: "sync" }, []))
       .then((messages) => {
         const before = JSON.stringify(this.#state);
         this.receive(messages);

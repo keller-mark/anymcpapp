@@ -73,6 +73,13 @@ export interface WidgetPayload extends EncodedBuffers {
    */
   push_url?: string;
   /**
+   * Frontend-only (`backend: false`) npx server with opt-in `localState`: the view keeps its
+   * widget's state in the browser's `localStorage` under `instance`, and on a later display of the
+   * same instance (the host replaying this result, e.g. after a page reload) starts from it.
+   * Ignored when `backend` is true: server-side state and local state are mutually exclusive.
+   */
+  local_state?: boolean;
+  /**
    * Server commands (npx server, opt-in `commands`): names that `experimental.invoke` sends to
    * INVOKE_TOOL instead of to a Python backend. Works with or without `backend`.
    */
@@ -83,8 +90,13 @@ export type CommData =
   | { method: "update"; state: Record<string, unknown>; buffer_paths?: (string | number)[][] }
   | { method: "echo_update"; state: Record<string, unknown>; buffer_paths?: (string | number)[][] }
   | { method: "custom"; content: unknown }
-  /** Ask the backend for state changes made outside the view (no payload). */
-  | { method: "sync" };
+  /**
+   * Ask the backend for state changes made outside the view. `full`: also return the instance's
+   * complete current state, as one `update`. A view sends it once when it mounts, because the
+   * host may be replaying the widget tool's original result (e.g. after the chat page was
+   * reloaded), whose `state` predates every change since. Servers that predate `full` ignore it.
+   */
+  | { method: "sync"; full?: boolean };
 
 export interface CommMessage {
   data: CommData;

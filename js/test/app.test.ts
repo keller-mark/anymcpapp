@@ -111,10 +111,14 @@ describe("AnyMcpAppRuntime", () => {
     });
     const { runtime, root } = await started(app);
     await deliver(app, runtime, { structuredContent: { [RESULT_KEY]: payload() } });
+    // Mounting syncs in full; the server doesn't know the instance, so the view restores it.
+    expect(calls).toHaveLength(2);
+    expect(calls[0].message.data).toEqual({ method: "sync", full: true });
+    expect(calls[1].restore).toEqual({ widget: "counter", state: { count: 1 }, buffer_paths: [], buffers: [] });
     root.querySelector("button")!.click();
     await runtime.state.model!.flush();
-    expect(calls).toHaveLength(2);
-    expect(calls[1].restore).toEqual({ widget: "counter", state: { count: 2 }, buffer_paths: [], buffers: [] });
+    expect(calls).toHaveLength(4);
+    expect(calls[3].restore).toEqual({ widget: "counter", state: { count: 2 }, buffer_paths: [], buffers: [] });
   });
 
   it("does not mirror state when the payload opts out", async () => {
@@ -251,7 +255,13 @@ describe("backend sync", () => {
     vi.useFakeTimers();
     try {
       let pending: any[] = [{ data: { method: "update", state: { count: 7 } }, buffers: [] }];
+      let hydrated = false;
       const app = fakeApp(async ({ arguments: args }: any) => {
+        if (!hydrated) {
+          hydrated = true; // the mount-time full sync comes first
+          expect(args.message.data).toEqual({ method: "sync", full: true });
+          return { structuredContent: { messages: [] } };
+        }
         expect(args.message.data).toEqual({ method: "sync" });
         const out = pending;
         pending = [];
@@ -259,19 +269,49 @@ describe("backend sync", () => {
       });
       const { runtime, root } = await started(app);
       await deliver(app, runtime, { structuredContent: { [RESULT_KEY]: payload({ sync_interval_ms: 1000 }) } });
-      expect(app.callServerTool).not.toHaveBeenCalled();
+      expect(app.callServerTool).toHaveBeenCalledTimes(1); // mount-time full sync
       await vi.advanceTimersByTimeAsync(1000);
-      expect(app.callServerTool).toHaveBeenCalledTimes(1);
+      expect(app.callServerTool).toHaveBeenCalledTimes(2);
       expect(root.querySelector("button")?.textContent).toBe("count is 7");
       await vi.advanceTimersByTimeAsync(1000); // changed last time: poll again at the base interval
-      expect(app.callServerTool).toHaveBeenCalledTimes(2);
-      await vi.advanceTimersByTimeAsync(1000); // idle: next poll at 1500 ms
-      expect(app.callServerTool).toHaveBeenCalledTimes(2);
-      await vi.advanceTimersByTimeAsync(500);
       expect(app.callServerTool).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1000); // idle: next poll at 1500 ms
+      expect(app.callServerTool).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(app.callServerTool).toHaveBeenCalledTimes(4);
       await app.onteardown!();
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(app.callServerTool).toHaveBeenCalledTimes(3);
+      expect(app.callServerTool).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renders a replayed (stale) tool result with the server's current state", async () => {
+    const app = fakeApp(async ({ arguments: args }: any) => {
+      expect(args.message.data).toEqual({ method: "sync", full: true });
+      return { structuredContent: { messages: [{ data: { method: "update", state: { count: 42 } }, buffers: [] }] } };
+    });
+    const { runtime, root } = await started(app);
+    await deliver(app, runtime, { structuredContent: { [RESULT_KEY]: payload() } });
+    expect(root.querySelector("button")?.textContent).toBe("count is 42");
+    await app.onteardown!();
+  });
+
+  it("does not wait forever for the server's state before rendering", async () => {
+    vi.useFakeTimers();
+    try {
+      let answer!: (r: any) => void;
+      const app = fakeApp(() => new Promise((r) => (answer = r)));
+      const { runtime, root } = await started(app);
+      const done = deliver(app, runtime, { structuredContent: { [RESULT_KEY]: payload() } });
+      await vi.advanceTimersByTimeAsync(3000);
+      await done;
+      expect(root.querySelector("button")?.textContent).toBe("count is 1"); // rendered with the payload's state
+      answer({ structuredContent: { messages: [{ data: { method: "update", state: { count: 42 } }, buffers: [] }] } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(root.querySelector("button")?.textContent).toBe("count is 42"); // late answer still applies
+      await app.onteardown!();
     } finally {
       vi.useRealTimers();
     }
@@ -286,7 +326,8 @@ describe("backend sync", () => {
       await vi.advanceTimersByTimeAsync(60_000);
       await deliver(app, runtime, { structuredContent: { [RESULT_KEY]: payload({ instance: "i2", backend: false, sync_interval_ms: 1000 }) } });
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(app.callServerTool).not.toHaveBeenCalled();
+      expect(app.callServerTool).toHaveBeenCalledTimes(1); // the backend widget's mount-time full sync only
+      expect((app.callServerTool as any).mock.calls[0][0].arguments.message.data).toEqual({ method: "sync", full: true });
     } finally {
       vi.useRealTimers();
     }
@@ -342,9 +383,9 @@ describe("push sync", () => {
       expect(ws.url).toBe(PUSH);
       ws.onopen!();
       await vi.advanceTimersByTimeAsync(0);
-      expect(app.callServerTool).toHaveBeenCalledTimes(1); // catch-up sync on connect
+      expect(app.callServerTool).toHaveBeenCalledTimes(2); // catch-up sync on connect
       await vi.advanceTimersByTimeAsync(29_000);
-      expect(app.callServerTool).toHaveBeenCalledTimes(1); // no polling
+      expect(app.callServerTool).toHaveBeenCalledTimes(2); // no polling
 
       pending = [{ data: { method: "update", state: { count: 9 } }, buffers: [] }];
       ws.onmessage!({ data: "sync" });
@@ -352,14 +393,14 @@ describe("push sync", () => {
       expect(root.querySelector("button")?.textContent).toBe("count is 9");
       ws.onmessage!({ data: "pong" });
       await vi.advanceTimersByTimeAsync(1000);
-      expect(app.callServerTool).toHaveBeenCalledTimes(2);
+      expect(app.callServerTool).toHaveBeenCalledTimes(3);
       expect(ws.sent).toEqual(["ping"]);
 
       await app.onteardown!();
       expect(ws.closed).toBe(true);
       await vi.advanceTimersByTimeAsync(120_000);
       expect(FakeWebSocket.all).toHaveLength(1);
-      expect(app.callServerTool).toHaveBeenCalledTimes(2);
+      expect(app.callServerTool).toHaveBeenCalledTimes(3);
     }));
 
   it("polls while the socket is down, reconnects, and stops polling once it is back", () =>
@@ -369,7 +410,7 @@ describe("push sync", () => {
       await deliver(app, runtime, { structuredContent: { [RESULT_KEY]: payload({ sync_interval_ms: 1000, push_url: PUSH }) } });
       FakeWebSocket.all[0].onclose!(); // never opened (e.g. blocked)
       await vi.advanceTimersByTimeAsync(1000);
-      expect(app.callServerTool).toHaveBeenCalledTimes(1); // polling
+      expect(app.callServerTool).toHaveBeenCalledTimes(2); // mount-time full sync, then polling
       await vi.advanceTimersByTimeAsync(1000); // reconnect after 2 s
       expect(FakeWebSocket.all).toHaveLength(2);
       FakeWebSocket.all[1].onopen!();

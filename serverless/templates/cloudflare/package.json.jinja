@@ -6,7 +6,8 @@
     "widgets": "anymcpapp bundle widgets --out src/widgets.generated.js",
     "local": "anymcpapp --http widgets",
     "dev": "npm run widgets && wrangler dev",
-    "deploy": "npm run widgets && wrangler deploy"
+    "deploy": "npm run widgets && wrangler deploy",
+    "destroy": "wrangler delete"
   },
   "dependencies": {
     "anymcpapp": {{ anymcpapp | json }}
