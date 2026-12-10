@@ -102,6 +102,42 @@ def test_node_bundle(specs, tmp_path):
     assert 'counter(backend=false, state={"count":2})' in result  # stateless by default (DESIGN §17)
 
 
+@pytest.mark.parametrize("kind,kw,match", [
+    ("node", {"local_state": True, "state": True}, "mutually exclusive"),
+    ("node", {"local_state": True, "push": True}, "mutually exclusive"),
+    ("node", {"sync_interval": 500}, "needs server-side state"),
+    ("node", {"state": True, "sync_interval": -1}, ">= 0"),
+    ("python", {"local_state": True}, "for node bundles"),
+    ("python", {"proxy": True}, "for node bundles"),
+])
+def test_state_option_errors(kind, kw, match):
+    with pytest.raises(ValueError, match=match):
+        b.state_options(kind, args(**kw))
+
+
+def test_state_options():
+    assert b.state_options("node", args()) == {
+        "state": False, "push": False, "local_state": False, "proxy": False, "sync_interval_ms": None}
+    assert b.state_options("node", args(push=True))["state"] is True  # --push implies --state
+    assert b.state_options("python", args())["state"] is True  # the Python server always keeps state
+    assert b.state_options("python", args(sync_interval=0))["sync_interval_ms"] == 0
+
+
+@needs_node
+@pytest.mark.parametrize("kw,expect", [
+    ({"push": True}, 'counter(backend=true, sync=2000, push, state={"count":2})'),
+    ({"state": True, "sync_interval": 750}, 'counter(backend=true, sync=750, state={"count":2})'),
+    ({"local_state": True, "proxy": True}, 'counter(backend=false, local_state, commands=anymcpapp_fetch, state={"count":2})'),
+])
+def test_node_bundle_state_options(specs, tmp_path, kw, expect):
+    out = tmp_path / "w.mcpb"
+    b.build("node", [str(specs / "counter.widget.json")], args(out=str(out), **kw))
+    unpacked = tmp_path / "unpacked"
+    zipfile.ZipFile(out).extractall(unpacked)
+    result = check_stdio(tmp_path, NODE, str(unpacked / "server" / "index.mjs"))
+    assert expect in result  # with push: the socket answered a ping and was rung by set_state
+
+
 def test_non_portable_with():
     local = [".", "./pkg", "../pkg", "/abs/pkg", "~/pkg", "C:\\pkg", "-e ./pkg", "pkg @ file:///abs/pkg", "file:///x"]
     portable = ["numpy", "numpy>=2", "my-pkg==1.2.3", "pkg @ git+https://github.com/me/pkg@v1",
@@ -137,5 +173,18 @@ def test_python_bundle(specs, tmp_path):
     clean = tmp_path / "clean"
     clean.mkdir()
     result = check_stdio(clean, "uv", "run", "--directory", str(unpacked), "server/main.py")
-    assert 'plot(backend=true, state={"n":3})' in result
-    assert 'counter(backend=true, state={"count":2})' in result
+    assert 'plot(backend=true, sync=2000, state={"n":3})' in result
+    assert 'counter(backend=true, sync=2000, state={"count":2})' in result
+
+
+@needs_node
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
+def test_python_bundle_push(specs, tmp_path):
+    out = tmp_path / "py.mcpb"
+    b.build("python", [str(specs / "counter.widget.json")], args(out=str(out), push=True, sync_interval=0))
+    main_py = zipfile.ZipFile(out).read("server/main.py").decode()
+    assert 'OPTIONS = ["--push", "--sync-interval", "0"]' in main_py
+    unpacked = tmp_path / "unpacked"
+    zipfile.ZipFile(out).extractall(unpacked)
+    result = check_stdio(tmp_path, "uv", "run", "--directory", str(unpacked), "server/main.py")
+    assert 'counter(backend=true, sync=0, push, state={"count":2})' in result

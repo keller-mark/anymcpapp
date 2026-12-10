@@ -1,7 +1,54 @@
-// Entry point bundled by esbuild into server/index.mjs: the npx anymcpapp server over stdio (stateless).
-import { createAnyMcpApp } from {{ dist_index | json }};
+// Entry point bundled by esbuild into server/index.mjs: the npx anymcpapp server over stdio
+{%- if push %} with server-side state and WebSocket push (built with --push).
+{%- elif state %} with server-side state (built with --state).
+{%- elif local_state %}, stateless, with browser-local state (built with --local-state).
+{%- else %} (stateless).
+{%- endif %}
+{%- if push %}
+// Views hold a WebSocket to a listener of this process on 127.0.0.1 (a free port, picked at
+// startup) and sync when the model changes their widget; they poll only while it is down.
+{%- elif state %}
+// Views poll this server for the model's changes{% if sync_interval_ms == 0 %} (polling is off: they pick changes up on their next interaction){% endif %}.
+{%- endif %}
+{%- if proxy %}
+// Fetch proxy (built with --proxy): views can have this process fetch public https URLs their CSP
+// blocks (experimental.invoke("anymcpapp_fetch", ...)).
+{%- endif %}
+{%- set imports = ["createAnyMcpApp"] %}
+{%- if state %}{% set imports = imports + ["memoryStore"] %}{% endif %}
+{%- if proxy %}{% set imports = imports + ["FETCH_COMMAND", "fetchProxy"] %}{% endif %}
+{%- set node_imports = ["serveStdio"] %}
+{%- if push %}{% set node_imports = node_imports + ["nodePushHub", "servePush"] %}{% endif %}
+import { {{ imports | join(", ") }} } from {{ dist_index | json }};
 import runtimeJs from {{ dist_runtime | json }};
-import { serveStdio } from {{ dist_node | json }};
+import { {{ node_imports | join(", ") }} } from {{ dist_node | json }};
 import { widgets } from "./widgets.generated.js";
+{%- if push %}
 
-await serveStdio(createAnyMcpApp(widgets, { runtimeJs, name: {{ name | json }} }));
+const push = nodePushHub();
+let app;
+const { url: pushUrl } = await servePush(push, (request) => app.fetch(request));
+{%- endif %}
+
+{% if push %}app{% else %}const app{% endif %} = createAnyMcpApp(widgets, {
+  runtimeJs,
+  name: {{ name | json }},
+{%- if state %}
+  state: memoryStore(),
+{%- endif %}
+{%- if push %}
+  push,
+  pushUrl,
+  allowedHosts: ["127.0.0.1", "localhost"],
+{%- endif %}
+{%- if local_state %}
+  localState: true,
+{%- endif %}
+{%- if sync_interval_ms is not none %}
+  syncIntervalMs: {{ sync_interval_ms }},
+{%- endif %}
+{%- if proxy %}
+  commands: { [FETCH_COMMAND]: fetchProxy() },
+{%- endif %}
+});
+await serveStdio(app);

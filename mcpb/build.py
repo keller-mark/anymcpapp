@@ -4,20 +4,23 @@
 # ///
 """Build a double-clickable MCP Bundle (.mcpb) for Claude Desktop from anymcpapp widgets.
 
-    uv run mcpb/build.py node   <widget...> [--out FILE] [--name NAME] [options]
-    uv run mcpb/build.py python <widget...> [--with PKG ...] [--out FILE] [--name NAME] [options]
+    uv run mcpb/build.py node   <widget...> [--state | --push | --local-state] [--proxy] [--out FILE] [options]
+    uv run mcpb/build.py python <widget...> [--push] [--with PKG ...] [--out FILE] [options]
 
 ``node`` is the stdio · npx scenario: the frontend-only server, bundled with esbuild into one
 file (``server/index.mjs``). Claude Desktop runs it with its built-in Node.js, so users need
 nothing installed. Widgets: ``*.widget.json`` manifests or indexes (path or URL), directories of
-manifests, AFM ``.js`` files, ESM URLs, ``npm:`` specifiers. Local sources are inlined.
+manifests, AFM ``.js`` files, ESM URLs, ``npm:`` specifiers. Local sources are inlined. Stateless
+by default, like ``npx anymcpapp``; ``--state``, ``--push``, ``--local-state``, ``--sync-interval``
+and ``--proxy`` mean what they mean there (and in ``serverless/scaffold.py``).
 
 ``python`` is the stdio · Python scenario: the Python server (validators, observers, commands,
 ``anymcpapp_set_state``) as an MCPB ``uv`` server (manifest 0.4, experimental in MCPB). The host
 installs the dependencies from the bundle's ``pyproject.toml`` with uv. anymcpapp itself is
 vendored into the bundle. Widgets: the same specs, plus ``script.py:Class`` (the script is copied
 in; add modules it imports with ``--include``) and ``package.module:Class`` (add the package with
-``--with``).
+``--with``). State is always kept server-side (in the Python process); ``--push`` and
+``--sync-interval`` choose how views learn about the model's changes.
 
 Run from a clone of this repository after building the JS package (``cd js && pnpm install &&
 pnpm run build``). Code files come from the Jinja templates in ``templates/<kind>/``.
@@ -132,7 +135,39 @@ def tool_entries(widgets: list[dict[str, Any]]) -> list[dict[str, str]]:
     return [{"name": w["name"], "description": (w.get("description") or f"Display the {w['name']} widget.").split("\n")[0]} for w in widgets]
 
 
+def state_options(kind: str, args: argparse.Namespace) -> dict[str, Any]:
+    """The state / sync / proxy options of a bundle, validated like ``npx anymcpapp`` and ``scaffold.py``."""
+    state = getattr(args, "state", False)
+    push = getattr(args, "push", False)
+    local_state = getattr(args, "local_state", False)
+    proxy = getattr(args, "proxy", False)
+    sync_interval_ms = getattr(args, "sync_interval", None)
+    if local_state and (state or push):
+        raise ValueError("--local-state is mutually exclusive with --state and --push "
+                         "(pick browser-local or server-side state)")
+    if sync_interval_ms is not None and sync_interval_ms < 0:
+        raise ValueError("--sync-interval must be >= 0 (0: never poll)")
+    if kind == "python":
+        if local_state:
+            raise ValueError("--local-state is for node bundles: the Python server always keeps widget state "
+                             "server-side, in its process")
+        if proxy:
+            raise ValueError("--proxy is for node bundles: with the Python server, fetch in an "
+                             "@anywidget.experimental.command instead")
+        state = True
+    if sync_interval_ms is not None and not (state or push):
+        raise ValueError("--sync-interval needs server-side state (--state or --push)")
+    return {
+        "state": state or push,
+        "push": push,
+        "local_state": local_state,
+        "proxy": proxy,
+        "sync_interval_ms": sync_interval_ms,
+    }
+
+
 def build_node(specs: list[str], stage: Path, name: str, args: argparse.Namespace) -> dict[str, Any]:
+    options = state_options("node", args)
     classes = [s for s in specs if is_class_ref(s)]
     if classes:
         raise ValueError(
@@ -148,6 +183,7 @@ def build_node(specs: list[str], stage: Path, name: str, args: argparse.Namespac
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp)
         write(src, render("node", {
+            **options,
             "name": name,
             "widgets": widgets,
             "dist_index": (dist / "index.js").as_posix(),
@@ -167,6 +203,7 @@ def build_node(specs: list[str], stage: Path, name: str, args: argparse.Namespac
 def build_python(specs: list[str], stage: Path, name: str, args: argparse.Namespace) -> dict[str, Any]:
     if not (PY_PKG / "static" / "anymcpapp.js").is_file():
         raise ValueError("python/src/anymcpapp/static/anymcpapp.js not found: build the JS package first (cd js && pnpm run build)")
+    options = state_options("python", args)
     server = stage / "server"
     shutil.copytree(PY_PKG, server / "anymcpapp", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
@@ -218,6 +255,10 @@ def build_python(specs: list[str], stage: Path, name: str, args: argparse.Namesp
         "dependencies": [*deps, *args.with_],
         "local_specs": local,
         "other_specs": other,
+        "serve_options": [
+            *(["--push"] if options["push"] else []),
+            *(["--sync-interval", str(options["sync_interval_ms"])] if options["sync_interval_ms"] is not None else []),
+        ],
     }))
     # Class-based widgets' tools are only known once Python imports them.
     has_classes = len(local) + len(other) > (1 if plain else 0)
@@ -251,6 +292,21 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--author", help="author name (default: git config user.name)")
     p.add_argument("--version", default="0.1.0", help="bundle version (default 0.1.0)")
     p.add_argument("--icon", help="PNG icon")
+    p.add_argument("--state", action="store_true",
+                   help="node: server-side state, kept in the server process, so the model can change displayed "
+                        "widgets in place (anymcpapp_get_state/_set_state); views poll. python: always on")
+    p.add_argument("--push", action="store_true",
+                   help="with --state (implied): views hold a WebSocket to the server (127.0.0.1, a free port) "
+                        "and sync when the model changes their widget, instead of polling")
+    p.add_argument("--local-state", action="store_true",
+                   help="node: keep each widget's state in the user's browser (localStorage, under its instance "
+                        "id) so it survives a page reload; nothing is stored server-side. Not with --state/--push")
+    p.add_argument("--sync-interval", type=int, metavar="MS",
+                   help="with server-side state: how often views poll for the model's changes "
+                        "(default 2000; 0: never; with --push, only while the socket is down)")
+    p.add_argument("--proxy", action="store_true",
+                   help="node: views can have the server fetch public https URLs their CSP blocks "
+                        "(experimental.invoke(\"anymcpapp_fetch\", ...))")
     p.add_argument("--with", dest="with_", action="append", default=[], metavar="PKG",
                    help="python: extra dependency (repeatable), e.g. numpy or your widget package")
     p.add_argument("--include", action="append", default=[], metavar="PATH",

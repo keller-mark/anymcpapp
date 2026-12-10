@@ -1,4 +1,5 @@
 import json
+import re
 from importlib import resources
 
 import pytest
@@ -282,3 +283,64 @@ async def test_set_state_errors():
             res = await call(s, SET_STATE_TOOL, args)
             assert res.isError, args
             assert msg in res.content[0].text, res.content[0].text
+
+
+async def test_push_gives_views_a_socket_rung_by_set_state():
+    app = make_app(push=True)
+    try:
+        async with create_connected_server_and_client_session(app.mcp._mcp_server) as s:
+            payload = (await call(s, "counter", {})).structuredContent[RESULT_KEY]
+            instance, url = payload["instance"], payload["push_url"]
+            assert re.fullmatch(r"ws://127\.0\.0\.1:\d+/anymcpapp/push/[0-9a-f]{32}", url)
+            assert instance not in url
+            assert payload["sync_interval_ms"] == 2000  # the fallback while the socket is down
+            res = await s.read_resource("ui://anymcpapp/counter.html")
+            csp = res.contents[0].meta["ui"]["csp"]
+            ws_origin = url.split("/anymcpapp/")[0]
+            assert ws_origin in csp["connectDomains"] and ws_origin not in csp["resourceDomains"]
+
+            path = url.split(ws_origin)[1]
+            client = TestClient(app.push_app(), base_url="http://127.0.0.1")
+            with client.websocket_connect(path, headers={"host": "127.0.0.1"}) as ws:
+                ws.send_text("ping")
+                assert ws.receive_text() == "pong"
+                await call(s, SET_STATE_TOOL, {"instance": instance, "state": {"count": 7}})
+                assert ws.receive_text() == "sync"
+                # Nothing changed, nothing rung: the next message is the answer to this ping.
+                bad = await call(s, SET_STATE_TOOL, {"instance": instance, "state": {"nope": 1}})
+                assert bad.isError
+                ws.send_text("ping")
+                assert ws.receive_text() == "pong"
+    finally:
+        if app._push_listener is not None:
+            app._push_listener.close()
+
+
+def test_push_refuses_bad_channels_and_foreign_hosts():
+    from starlette.websockets import WebSocketDisconnect
+
+    app = make_app(push=True)
+    app._push_listener.close()
+    client = TestClient(app.push_app(), base_url="http://127.0.0.1")
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/anymcpapp/push/nothex", headers={"host": "127.0.0.1"}):
+            pass
+    with pytest.raises(WebSocketDisconnect):  # DNS rebinding
+        with client.websocket_connect("/anymcpapp/push/" + "a" * 32, headers={"host": "evil.example"}):
+            pass
+
+
+def test_push_with_public_url_uses_the_main_app():
+    app = make_app(push=True, public_url="https://tunnel.example")
+    assert app._push_listener is None
+    assert app._push_ws_base() == "wss://tunnel.example"
+    routes = [getattr(r, "path", "") for r in app.streamable_http_app().router.routes]
+    assert "/anymcpapp/push/{channel}" in routes
+
+
+async def test_no_push_by_default():
+    app = make_app()
+    assert app._push_listener is None
+    async with create_connected_server_and_client_session(app.mcp._mcp_server) as s:
+        payload = (await call(s, "counter", {})).structuredContent[RESULT_KEY]
+        assert "push_url" not in payload

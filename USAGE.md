@@ -90,6 +90,22 @@ This writes `anymcpapp-<widget>.mcpb`. Options: `--out FILE`, `--name`, `--displ
 `--description`, `--author`, `--version`, `--icon icon.png`. Local sources are inlined; URLs stay URLs. To share the file with
 other people, see [Portable `.mcpb` bundles](#portable-mcpb-bundles).
 
+**State, sync and proxy options.** `npx anymcpapp` and `mcpb/build.py node` take the same opt-ins
+as `serverless/scaffold.py` (see [State and sync options](#state-and-sync-options)):
+
+```sh
+npx -y anymcpapp --local-state examples/counter/exported/clicker.widget.json   # browser-local state
+npx -y anymcpapp --state examples/counter/exported/clicker.widget.json         # server-side state, views poll
+npx -y anymcpapp --push examples/counter/exported/clicker.widget.json          # server-side state, WebSocket push
+uv run mcpb/build.py node examples/counter/exported/clicker.widget.json --local-state --out counter-local.mcpb
+uv run mcpb/build.py node examples/counter/exported/clicker.widget.json --push --proxy
+```
+
+Over stdio, `--push` opens a second listener, for push sockets only, on 127.0.0.1 at a free port.
+Views connect to `ws://127.0.0.1:<port>/anymcpapp/push/<channel>` (the widget's CSP allows it), and
+poll while they can't. The listener doesn't keep the process alive once the client goes away.
+`--allow-shared-state` isn't needed over stdio, where each connection has its own scope.
+
 </details>
 
 <details>
@@ -132,7 +148,13 @@ claude mcp add my-widgets -- uvx anymcpapp --stdio /abs/path/to/anymcpapp/exampl
 ```
 
 The Python server runs on the user's machine and keeps each displayed widget's state in memory
-for the session.
+for the session. Views poll it for the model's changes (`--sync-interval MS`, default 2000; 0:
+never). With `--push`, they hold a WebSocket to it instead, on 127.0.0.1 at a free port (or at
+`--public-url`), and poll only while it is down:
+
+```sh
+uvx anymcpapp --stdio --push examples/counter/demo_widgets.py:Counter
+```
 
 **One-click install (`.mcpb`).** The Python server as an [MCP Bundle](https://github.com/anthropics/mcpb)
 of type `uv`. Claude Desktop installs Python and the bundle's dependencies with uv, so users
@@ -149,6 +171,9 @@ uv run mcpb/build.py python examples/counter/exported/clicker.widget.json
 - `--with PKG` adds a dependency (repeatable), such as a package your widget imports or the package
   that provides a `package.module:Class` widget.
 - `--include PATH` bundles extra files or directories next to the script, such as modules it imports.
+- `--push` and `--sync-interval MS` are passed to the bundled server. `--local-state` and `--proxy`
+  are for `node` bundles only. The Python server always keeps state, and widgets fetch through an
+  `@anywidget.experimental.command`.
 - `uv`-type bundles are experimental in MCPB (manifest 0.4), so check that your Claude Desktop
   version installs them.
 - To share the file with other people, see [Portable `.mcpb` bundles](#portable-mcpb-bundles).
@@ -473,7 +498,11 @@ Things to decide:
     next time it talks to the server.
   - The model's `anymcpapp_get_state` / `anymcpapp_set_state` need the original process.
 - **Load**: a displayed widget polls `/mcp` while it's visible, every 2 s backing off to 30 s,
-  to pick up state the model changed. Turn this off with `AnyMcpApp(sync_interval_ms=0)`.
+  to pick up state the model changed. Turn this off with `AnyMcpApp(sync_interval_ms=0)`
+  (`--sync-interval 0`), or have views hold a WebSocket that the server rings instead, with
+  `AnyMcpApp(push=True)` (`--push`). Push sockets are served at `/anymcpapp/push/` under
+  `public_url` (your proxy must pass WebSocket upgrades), or, without one, on `host` at a free
+  port.
 
 </details>
 
@@ -770,6 +799,26 @@ const [response, buffers] = await experimental.invoke(
   (`@anywidget.experimental.command def anymcpapp_fetch(self, msg, buffers)`), and the view's code
   is the same with either server.
 
+### State and sync options
+
+The same flags mean the same thing wherever they apply:
+
+| Flag | `npx anymcpapp` (stdio, `--http`) | `mcpb/build.py node` | `uvx anymcpapp` (Python) | `mcpb/build.py python` | `serverless/scaffold.py` |
+|---|---|---|---|---|---|
+| (none) | stateless | stateless | server-side state, polling | server-side state, polling | stateless |
+| `--local-state` | ✓ | ✓ | n/a (always server-side) | n/a | ✓ |
+| `--state` | ✓ | ✓ | always on | always on | ✓ |
+| `--push` (implies `--state`) | ✓ | ✓ | ✓ | ✓ | `cloudflare`, `deno` |
+| `--sync-interval MS` | ✓ | ✓ | ✓ | ✓ | `syncIntervalMs` in `src/app.js` |
+| `--allow-shared-state` | `--http` only | n/a (stdio) | n/a | n/a | ✓ |
+| `--proxy` | ✓ | ✓ | use a `@command` | use a `@command` | ✓ |
+
+- `--local-state` and `--state` / `--push` are mutually exclusive.
+- Push sockets go where the server is reached: under `--public-url` when set, otherwise the
+  request's origin over HTTP, or a dedicated 127.0.0.1 listener at a free port over stdio.
+- A view whose socket can't connect (for example, a host CSP that blocks `ws://127.0.0.1`) polls
+  at `--sync-interval` instead.
+
 ### Changing a displayed widget
 
 How the model changes a widget that's already in the chat depends on the server and the host:
@@ -778,7 +827,7 @@ How the model changes a widget that's already in the chat depends on the server 
 |---|---|---|
 | npx / serverless (default, stateless) | in place: `<widget>_set_state` | **re-render**: the model calls the widget tool again with the full state |
 | npx / serverless with `--state` / `state` | in place | in place: `anymcpapp_set_state`, views poll (or, with `push`, get a WebSocket ring) |
-| Python | in place | in place: `anymcpapp_set_state`, views poll |
+| Python | in place | in place: `anymcpapp_set_state`, views poll (or, with `--push`, get a WebSocket ring) |
 
 **Default npx behavior: re-render to update.** The npx server keeps no state, so a later tool call
 can't reach a view that's already displayed (MCP Apps delivers a tool result only to the view that
@@ -796,9 +845,10 @@ calls, and a serverless deployment only runs when the model calls a tool.
 - The server also offers `anymcpapp_get_state` / `anymcpapp_set_state`. The model passes the
   instance id from the widget tool's result and only the keys to change.
 - The view sends the user's changes to the server and polls it for the model's (every 2 s while
-  visible, backing off to 30 s). It updates within seconds. On Cloudflare Workers and Deno Deploy
-  you can opt in to WebSocket push instead, so views make no requests until the model changes
-  something (see "Opt-in WebSocket push" in the serverless scenario).
+  visible, backing off to 30 s). It updates within seconds. With `npx anymcpapp`, `.mcpb` bundles,
+  the Python server, and on Cloudflare Workers and Deno Deploy, you can opt in to WebSocket push
+  instead (`--push`), so views make no requests until the model changes something (see
+  [State and sync options](#state-and-sync-options)).
 - Costs: one store write per user change, plus a request per poll. On serverless, mind free-tier
   limits and use a shared store (see the serverless scenario).
 - Stored state is scoped to the connection or user that displayed the widget (same section).

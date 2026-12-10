@@ -101,10 +101,16 @@ export interface AnyMcpAppOptions {
    * them poll. `durableObjectPushHub(env.ANYMCPAPP)` on Cloudflare Workers, `memoryPushHub()`
    * on Deno Deploy. Views connect to `<base>/anymcpapp/push/<channel>`, where `<base>` is
    * `publicUrl` or else the URL of the HTTP request that displayed the widget, minus its trailing
-   * `/mcp` (stdio connections without `publicUrl` keep polling). A view whose socket fails or
-   * closes falls back to polling (`syncIntervalMs`) while it reconnects.
+   * `/mcp` (stdio connections without `publicUrl` or `pushUrl` keep polling). A view whose socket
+   * fails or closes falls back to polling (`syncIntervalMs`) while it reconnects.
    */
   push?: PushHub | false;
+  /**
+   * With `push`: the base URL views open their push sockets at (`<pushUrl>/anymcpapp/push/<channel>`),
+   * instead of `publicUrl` / the request URL. For a stdio server that listens for push sockets on
+   * a port of its own (`servePush` in `anymcpapp/node`).
+   */
+  pushUrl?: string;
   /**
    * Who may reach a stored widget. Each record is stored under the scope of the caller that
    * displayed it, and only callers with the same scope can read, change, or restore it. Return a
@@ -286,6 +292,8 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
   const syncIntervalMs = options.syncIntervalMs ?? SYNC_INTERVAL_MS;
   const push = options.push || null;
   if (push && !store) throw new Error("`push` needs server-side state (`state`)");
+  const pushUrl = options.pushUrl?.replace(/\/+$/, "");
+  if (pushUrl && !push) throw new Error("`pushUrl` needs `push`");
   const localState = options.localState === true;
   if (localState && store) throw new Error("`localState` and `state` are mutually exclusive: pick browser-local or server-side state");
   const allowSharedState = options.allowSharedState === true;
@@ -583,7 +591,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
       console.warn(`[anymcpapp] ${NO_SCOPE_NOTICE}`);
     }
     const scope = store && scopeName !== undefined ? scoped(store, scopeName) : null;
-    const base = baseUrl(publicUrl, ctx);
+    const base = pushUrl ?? baseUrl(publicUrl, ctx);
     // Views open their push socket at the base's ws(s) origin: the CSP must allow it.
     const pushOrigin = push && scope && base ? originOf(toWs(base)) : null;
     if (scope) registerStateTools(server, scope);
