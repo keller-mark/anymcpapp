@@ -13,13 +13,23 @@ Shared tools:
   ``experimental.invoke()`` from the view to the server-side widget instance, and returns what
   the widget sent back;
 - ``anymcpapp_get_state`` (model-visible): read an instance's current state.
+
+With ``push=True``, views hold a WebSocket to this process (``/anymcpapp/push/<channel>``) and
+sync when ``anymcpapp_set_state`` rings it, instead of polling. The socket is only a doorbell:
+the server sends ``"sync"`` and answers ``"ping"`` with ``"pong"``; the change itself is fetched
+over ``anymcpapp_comm`` as before.
 """
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import hmac
 import inspect
 import json
 import re
+import secrets
+import socket
 import sys
 import threading
 import uuid
@@ -35,15 +45,31 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent
 from starlette.middleware.cors import CORSMiddleware
+from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.routing import WebSocketRoute
+from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from ._comm import CaptureComm, deliver, encode_state, filter_messages, reconcile
 from ._describe import result_text, tool_description_suffix
 from ._protocol import COMM_TOOL, GET_STATE_TOOL, PROTOCOL_VERSION, RESULT_KEY, SET_STATE_TOOL, SYNC_INTERVAL_MS
-from ._widget import WidgetSpec, asset, content_hash, import_origins, input_schema, is_href, origin_of
+from ._widget import (
+    WidgetSpec,
+    asset,
+    class_csp,
+    content_hash,
+    import_origins,
+    input_schema,
+    is_href,
+    merge_csp,
+    origin_of,
+)
 
 RESOURCE_MIME_TYPE = "text/html;profile=mcp-app"
+
+PUSH_PREFIX = "/anymcpapp/push/"
+_PUSH_CHANNEL = re.compile(r"[0-9a-f]{32}")
 
 #: CDNs commonly imported by hand-written AFM modules. Declared in every widget's CSP by default.
 DEFAULT_CDNS = ("https://esm.sh", "https://cdn.jsdelivr.net", "https://unpkg.com")
@@ -154,7 +180,12 @@ class AnyMcpApp:
     sync_interval_ms:
         How often a displayed view polls for state the model changed with ``anymcpapp_set_state``
         (backing off to 30 s while idle). 0 disables polling; the view then picks up such changes
-        on its next interaction.
+        on its next interaction. With ``push``, views poll only while their socket is down.
+    push:
+        Views hold a WebSocket to this process and sync when ``anymcpapp_set_state`` changes their
+        widget, instead of polling. The sockets are served at ``public_url`` when it is set, and
+        otherwise by a listener of their own on ``host`` at a free port (bound here, so the CSP can
+        name it; served once :meth:`run` starts), for stdio and HTTP alike.
     """
 
     def __init__(
@@ -169,6 +200,7 @@ class AnyMcpApp:
         instructions: str | None = None,
         allowed_origins: list[str] | None = None,
         sync_interval_ms: int = SYNC_INTERVAL_MS,
+        push: bool = False,
     ) -> None:
         self.sync_interval_ms = sync_interval_ms
         self._schemas: dict[str, dict[str, Any]] = {}
@@ -178,6 +210,25 @@ class AnyMcpApp:
         self._specs: dict[str, WidgetSpec] = {}
         self._instances = _InstanceStore(max_instances)
         self._assets: dict[str, tuple[str, str]] = {}  # filename -> (media type, text)
+
+        # Push: channel -> the sockets (with their event loop) of the views showing that instance.
+        self.push = push
+        self._push_sockets: dict[str, set[tuple[WebSocket, asyncio.AbstractEventLoop]]] = {}
+        self._push_lock = threading.Lock()
+        self._push_key = secrets.token_bytes(32)  # channels can't be derived from instance ids
+        self._push_listener: socket.socket | None = None
+        self._push_base: str | None = None
+        if push:
+            if self.public_url:
+                self._push_base = self.public_url
+            else:
+                bind_host = "127.0.0.1" if host in ("0.0.0.0", "") else "::1" if host == "::" else host
+                family = socket.AF_INET6 if ":" in bind_host else socket.AF_INET
+                self._push_listener = socket.socket(family, socket.SOCK_STREAM)
+                self._push_listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                self._push_listener.bind((bind_host, 0))
+                port_ = self._push_listener.getsockname()[1]
+                self._push_base = f"http://{f'[{bind_host}]' if family == socket.AF_INET6 else bind_host}:{port_}"
 
         local_hosts = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
         local_origins = ["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"]
@@ -222,7 +273,8 @@ class AnyMcpApp:
         model_context:
             Mirror the widget's state into the model's context as the user interacts with it.
         csp:
-            Extra CSP domains: ``{"resourceDomains": [...], "connectDomains": [...]}``.
+            Extra CSP domains: ``{"resourceDomains": [...], "connectDomains": [...]}``, added to
+            those the class declares in its ``_csp`` attribute.
         """
         if not (isinstance(cls, type) and issubclass(cls, anywidget.AnyWidget)):
             raise TypeError(f"{cls!r} is not an anywidget.AnyWidget subclass")
@@ -230,7 +282,7 @@ class AnyMcpApp:
         if tool_name in self._specs or tool_name in (COMM_TOOL, GET_STATE_TOOL, SET_STATE_TOOL):
             raise ValueError(f"a tool named {tool_name!r} is already registered")
         doc = description or inspect.getdoc(cls) or f"Display the {cls.__name__} widget."
-        spec = WidgetSpec(cls=cls, name=tool_name, description=doc, model_context=model_context, csp=dict(csp or {}))
+        spec = WidgetSpec(cls=cls, name=tool_name, description=doc, model_context=model_context, csp=merge_csp(class_csp(cls), csp))
         self._specs[tool_name] = spec
         self._schemas[tool_name] = input_schema(spec)
         uri = f"ui://anymcpapp/{tool_name}.html"
@@ -264,6 +316,7 @@ class AnyMcpApp:
         domains = set(self.cdn_domains)
         if self.public_url:
             domains.add(origin_of(self.public_url))
+        connect_only = {origin_of(self._push_ws_base())} if self._push_base else set()
         for key in ("_esm", "_css"):
             value = str(getattr(spec.cls, key, "") or "")
             if is_href(value):
@@ -271,7 +324,7 @@ class AnyMcpApp:
             elif key == "_esm":
                 domains |= import_origins(value)
         resource = sorted(domains | set(spec.csp.get("resourceDomains", [])))
-        connect = sorted(domains | set(spec.csp.get("connectDomains", [])))
+        connect = sorted(domains | connect_only | set(spec.csp.get("connectDomains", [])))
         csp: dict[str, list[str]] = {"resourceDomains": resource, "connectDomains": connect}
         for extra in ("frameDomains", "baseUriDomains"):
             if spec.csp.get(extra):
@@ -349,6 +402,8 @@ class AnyMcpApp:
         finally:
             # Whatever did change (validators, observers, partial updates) goes to the view.
             inst.pending.extend(filter_messages(inst.capture.drain(), keys))
+            if inst.pending:
+                self._push_notify(instance_id)
         current = _describe(inst.widget.get_state(key=inst.spec.state_keys))
         return json.dumps({"widget": inst.spec.name, "instance": instance_id, "state": current})
 
@@ -375,6 +430,8 @@ class AnyMcpApp:
             "state_schema": self._schemas[spec.name],
             "sync_interval_ms": self.sync_interval_ms,
         }
+        if self._push_base:
+            payload["push_url"] = f"{self._push_ws_base()}{PUSH_PREFIX}{self._push_channel(instance_id)}"
         summary = _truncate(json.dumps(_describe(widget.get_state(key=spec.state_keys)), default=str))
         text = result_text(spec.name, instance_id, summary, backend=True)
         return CallToolResult(content=[TextContent(type="text", text=text)], structuredContent={RESULT_KEY: payload})
@@ -405,6 +462,11 @@ class AnyMcpApp:
         # (if any) is applied on top of them, as it was on the Python side.
         pending, inst.pending = inst.pending, []
         if data["method"] == "sync":
+            if data.get("full") is True:
+                # A view that just mounted, maybe from a replayed (stale) tool result: send everything.
+                state, buffer_paths, buffers = encode_state(inst.widget.get_state(key=inst.spec.state_keys))
+                full = {"data": {"method": "update", "state": state, "buffer_paths": buffer_paths}, "buffers": buffers}
+                pending = [*pending, full]
             return CallToolResult(content=[], structuredContent={"messages": pending})
         try:
             out = deliver(inst.widget, inst.capture, data, message.get("buffers") or [])
@@ -414,6 +476,70 @@ class AnyMcpApp:
             out = reconcile(inst.widget, data.get("state") or {}, out)
         messages = pending + filter_messages(out, set(inst.spec.state_keys))
         return CallToolResult(content=[], structuredContent={"messages": messages})
+
+    # ------------------------------------------------------------------ push
+
+    def _push_ws_base(self) -> str:
+        assert self._push_base
+        return re.sub(r"^http", "ws", self._push_base)
+
+    def _push_channel(self, instance_id: str) -> str:
+        return hmac.new(self._push_key, instance_id.encode(), hashlib.sha256).hexdigest()[:32]
+
+    def _push_notify(self, instance_id: str) -> None:
+        """Ring the sockets of the views showing an instance (best effort: a view that misses it polls)."""
+        if not self.push:
+            return
+        with self._push_lock:
+            targets = list(self._push_sockets.get(self._push_channel(instance_id), ()))
+        for ws, loop in targets:
+            # The socket may live on another thread's event loop (stdio: the listener's thread).
+            fut = asyncio.run_coroutine_threadsafe(ws.send_text("sync"), loop)
+            fut.add_done_callback(lambda f: f.exception())  # retrieve, so a closed socket isn't logged
+
+    async def _push_socket(self, ws: WebSocket) -> None:
+        channel = ws.path_params.get("channel", "")
+        host = (ws.headers.get("host") or "").lower()
+        allowed = {"127.0.0.1", "localhost", "[::1]"}
+        if self.public_url:
+            allowed.add((urlparse(self.public_url).hostname or "").lower())
+        if not _PUSH_CHANNEL.fullmatch(channel) or re.sub(r":\d+$", "", host) not in allowed:
+            await ws.close(code=1008)  # before accept: answered with HTTP 403
+            return
+        await ws.accept()
+        entry = (ws, asyncio.get_running_loop())
+        with self._push_lock:
+            self._push_sockets.setdefault(channel, set()).add(entry)
+        try:
+            while True:
+                if await ws.receive_text() == "ping":
+                    await ws.send_text("pong")
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            with self._push_lock:
+                subs = self._push_sockets.get(channel)
+                if subs is not None:
+                    subs.discard(entry)
+                    if not subs:
+                        del self._push_sockets[channel]
+
+    def push_app(self) -> Starlette:
+        """A Starlette app serving only the push sockets (what the push listener runs)."""
+        return Starlette(routes=[WebSocketRoute(PUSH_PREFIX + "{channel}", self._push_socket)])
+
+    def _start_push_listener(self) -> None:
+        """Serve the push sockets on the listener bound in __init__, from a daemon thread."""
+        import uvicorn
+
+        listener = self._push_listener
+        if listener is None:
+            return
+        self._push_listener = None
+        listener.listen(64)
+        server = uvicorn.Server(uvicorn.Config(self.push_app(), log_level="warning", lifespan="off"))
+        threading.Thread(target=lambda: server.run(sockets=[listener]), daemon=True, name="anymcpapp-push").start()
+        print(f"[anymcpapp] push sockets: {self._push_ws_base()}{PUSH_PREFIX}", file=sys.stderr)
 
     # ------------------------------------------------------------------ assets
 
@@ -441,6 +567,8 @@ class AnyMcpApp:
     def streamable_http_app(self):
         """The Starlette app (MCP endpoint at /mcp + asset routes), with CORS for sandboxed views."""
         app = self.mcp.streamable_http_app()
+        if self.push:
+            app.router.routes.append(WebSocketRoute(PUSH_PREFIX + "{channel}", self._push_socket))
         app.add_middleware(
             CORSMiddleware,
             allow_origins=["*"],
@@ -454,6 +582,8 @@ class AnyMcpApp:
         """Run the server: ``"http"`` (streamable HTTP at /mcp) or ``"stdio"``."""
         import uvicorn
 
+        if transport in ("stdio", "http"):
+            self._start_push_listener()
         if transport == "stdio":
             if self.public_url:
                 # Assets are fetched by the browser over HTTP even when MCP runs over stdio.

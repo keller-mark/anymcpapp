@@ -1,0 +1,68 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  js:
+    name: JS
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: js
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: js/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: js/pnpm-lock.yaml
+      # The parity tests of packages/scaffold and packages/mcpb run the Python package with uv.
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: python/uv.lock
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      # Before the tests: packages/mcpb bundles js/dist, and `anymcpapp scaffold` runs packages/*/dist.
+      - run: pnpm run build:all
+      - run: pnpm test
+
+  python:
+    name: Python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: js/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: js/pnpm-lock.yaml
+      # The build copies the view runtime into python/src/anymcpapp/static/, which the server tests need;
+      # the mcpb tests bundle js/dist with esbuild and run the bundles with Node.
+      - name: Build JS (view runtime)
+        working-directory: js
+        run: pnpm install --frozen-lockfile && pnpm run build
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: python/uv.lock
+      - name: Run pytest
+        working-directory: python
+        run: uv run --locked --python 3.12 pytest

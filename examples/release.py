@@ -141,7 +141,7 @@ def publish(ex: Example, dry_run: bool) -> None:
 def mcpb(ex: Example, local: bool) -> None:
     check_versions(ex)
     DIST.mkdir(exist_ok=True)
-    build_py = ["uv", "run", str(ROOT / "mcpb" / "build.py")]
+    build_py = ["uv", "run", "--project", str(ROOT / "python"), "anymcpapp", "mcpb"]
     common = ["--name", ex.package, "--version", ex.version,
               "--display-name", ex.package.removeprefix("anymcpapp-example-").replace("-", " ").title() + " (anymcpapp example)"]
     if local:

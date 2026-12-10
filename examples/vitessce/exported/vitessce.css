@@ -1,0 +1,32 @@
+.amx-vitessce {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.amx-vitessce .amx-container {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+}
+.amx-vitessce .amx-notice {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  color: #7a4b00;
+  background: #fff4d6;
+  border: 1px solid #f0d48a;
+}
+.amx-vitessce .amx-empty {
+  padding: 16px;
+  font-size: 14px;
+  opacity: 0.7;
+}
+@media (prefers-color-scheme: dark) {
+  .amx-vitessce .amx-notice {
+    color: #ffd98a;
+    background: #3a2c0a;
+    border-color: #6b5214;
+  }
+}

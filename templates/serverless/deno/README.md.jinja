@@ -1,0 +1,22 @@
+{% extends "_common/README.md.jinja" %}
+{% block title %}Deno Deploy{% endblock %}
+{% block free %}Free plan: 1M requests/month, no card required.{% endblock %}
+{% block deploy -%}
+4. Install [Deno](https://docs.deno.com/runtime/getting_started/installation/) 2 and, optionally,
+   run the server as Deno Deploy will: `deno install && deno task dev` (http://localhost:8000/mcp).
+5. Push this directory to a GitHub repository, including the generated `src/widgets.generated.js`
+   (Deno Deploy does not run `npm run widgets`).
+6. At https://console.deno.com, create an app from the repository with entrypoint `main.js`.
+   It deploys now and on every push to the repository's default branch.
+{%- endblock %}
+{% block update -%}
+4. Commit and push, including the regenerated `src/widgets.generated.js`. Deno Deploy builds and
+   rolls out the new revision; the URL stays the same.
+{%- endblock %}
+{% block stop -%}
+1. At https://console.deno.com, open the app, go to its *Settings* and delete it. The URL stops
+   answering at once.
+2. Optionally, uninstall the Deno Deploy GitHub app from the repository (GitHub → the repository's
+   *Settings → GitHub Apps*) if nothing else uses it.
+{%- endblock %}
+{% block url %}https://{{ name }}.<your-org>.deno.net/mcp{% endblock %}

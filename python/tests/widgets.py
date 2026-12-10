@@ -43,4 +43,5 @@ class Counter(anywidget.AnyWidget):
 
 class D3Chart(anywidget.AnyWidget):
     _esm = 'import * as d3 from "https://cdn.skypack.dev/d3@7";\nexport default { render() {} };'
+    _csp = {"connectDomains": ["https://*.data.example.org"]}
     values = traitlets.List([1, 2, 3]).tag(sync=True)

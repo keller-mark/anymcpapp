@@ -1,0 +1,21 @@
+{
+  "name": {{ name | json }},
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "widgets": "anymcpapp bundle widgets --out src/widgets.generated.js",
+    "local": "anymcpapp --http widgets",
+    "dev": "npm run widgets && wrangler dev",
+    "deploy": "npm run widgets && wrangler deploy",
+    "destroy": "wrangler delete"
+  },
+  "dependencies": {
+    "anymcpapp": {{ anymcpapp | json }}
+  },
+  "devDependencies": {
+    "wrangler": "^4.172.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

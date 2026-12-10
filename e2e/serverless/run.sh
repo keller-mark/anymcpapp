@@ -8,7 +8,8 @@
 # cloudflare-push and deno-push (scaffolded with --push: server-side state + WebSocket push; checked
 # with check-endpoint.mjs and check-push.mjs).
 #
-# Needs Node >= 22.12 (wrangler) and uv (scaffold.py, and SAM CLI via uvx). Nothing is deployed and no accounts
+# Projects are scaffolded with `anymcpapp scaffold` from js/ (@anymcpapp/scaffold), or with the Python
+# package's when SCAFFOLD=python. Needs Node >= 22.12 (wrangler) and uv (SCAFFOLD=python, and SAM CLI via uvx). Nothing is deployed and no accounts
 # are needed. Vercel is checked with `vercel build` + its built handlers (vercel dev needs a
 # login); AWS with `sam build` + the built bundle behind an emulated Function URL (sam local
 # needs Docker).
@@ -33,9 +34,13 @@ trap cleanup EXIT
 
 wait_http() { for _ in $(seq 1 120); do curl -s -o /dev/null "$1" && return 0; sleep 1; done; echo "timed out waiting for $1"; return 1; }
 start() { local log="$1"; shift; ("$@" >"$log" 2>&1) & PIDS+=($!); }
+scaffold() {
+  if [ "${SCAFFOLD:-node}" = python ]; then uv run -q --project "$ROOT/python" anymcpapp scaffold "$@"
+  else node "$ROOT/js/dist/cli.js" scaffold "$@"; fi
+}
 
 echo "== building and packing anymcpapp (work dir: $WORK)"
-(cd "$ROOT/js" && pnpm run build >/dev/null 2>&1 && rm -f anymcpapp-*.tgz && pnpm pack >/dev/null && cp anymcpapp-*.tgz "$WORK/anymcpapp.tgz")
+(cd "$ROOT/js" && pnpm run build:all >/dev/null 2>&1 && rm -f anymcpapp-*.tgz && pnpm pack >/dev/null && cp anymcpapp-*.tgz "$WORK/anymcpapp.tgz")
 WIDGETS=("$ROOT/examples/counter/exported/clicker.widget.json" "$ROOT/examples/counter/exported/counter.widget.json")
 
 failed=()
@@ -44,8 +49,9 @@ for t in "${TARGETS[@]}"; do
   dir="$WORK/$t"
   rm -rf "$dir"
   base="${t%-push}"
-  flags=(); [ "$base" = "$t" ] || flags=(--push)
-  uv run -q "$ROOT/serverless/scaffold.py" "$base" "${WIDGETS[@]}" --out "$dir" --anymcpapp "file:$WORK/anymcpapp.tgz" ${flags[@]+"${flags[@]}"} >/dev/null
+  # The push checks call the local endpoint anonymously: state needs the (unsafe, local-only) shared scope.
+  flags=(); [ "$base" = "$t" ] || flags=(--push --allow-shared-state)
+  scaffold "$base" "${WIDGETS[@]}" --out "$dir" --anymcpapp "file:$WORK/anymcpapp.tgz" ${flags[@]+"${flags[@]}"} >/dev/null
   (cd "$dir" && npm install --no-audit --no-fund --loglevel=error && npm run widgets) >"$WORK/$t.install.log" 2>&1
   ok=1
   case "$t" in

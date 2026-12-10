@@ -1,5 +1,5 @@
 /** Library entry (platform-neutral): build an anymcpapp server, e.g. in a Cloudflare Worker. */
-export { createAnyMcpApp, defaultScope, RESOURCE_MIME_TYPE, SYNC_INTERVAL_MS, VERSION, type AnyMcpApp, type AnyMcpAppOptions } from "./server.ts";
+export { createAnyMcpApp, defaultScope, RESOURCE_MIME_TYPE, SHARED_SCOPE, SHARED_STATE_WARNING, SYNC_INTERVAL_MS, VERSION, type AnyMcpApp, type AnyMcpAppOptions } from "./server.ts";
 export {
   DEFAULT_CDNS,
   importOrigins,
@@ -9,7 +9,7 @@ export {
   type JsonSchema,
   type WidgetDefinition,
 } from "./widget.ts";
-export { PROTOCOL_VERSION, RESULT_KEY, type Source, type WidgetPayload } from "../protocol.ts";
+export { INVOKE_TOOL, PROTOCOL_VERSION, RESULT_KEY, type Source, type WidgetPayload } from "../protocol.ts";
 export {
   keyValueStore,
   memoryStore,
@@ -18,6 +18,16 @@ export {
   type KeyValue,
   type StateStore,
 } from "./state.ts";
+export {
+  FETCH_COMMAND,
+  fetchProxy,
+  publicHttpsUrl,
+  type FetchProxyOptions,
+  type FetchRequest,
+  type FetchResult,
+  type ServerCommand,
+  type ServerCommandContext,
+} from "./proxy.ts";
 export { memoryPushHub, type MemoryPushHubOptions, type PushHub, type ServerSocket } from "./push.ts";
 export {
   AnyMcpAppDurableObject,

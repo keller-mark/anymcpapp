@@ -1,0 +1,129 @@
+{#- Base README. Each target's README.md.jinja extends this and fills in the blocks. -#}
+# {{ name }}
+
+An [anymcpapp](https://www.npmjs.com/package/anymcpapp) MCP server on **{% block title %}{% endblock %}**. Each widget is an MCP
+tool whose result renders the widget as an interactive MCP App (Claude, ChatGPT, VS Code, ...).
+{% if not state -%}
+{% if local_state -%}
+Local state is on (`--local-state`): each view keeps its widget's state in the user's browser
+(`localStorage`, under the widget's instance id) and reads it back when the host shows the same
+widget again, e.g. after the chat page is reloaded. Nothing is stored on the server. Whether a
+reload keeps the state depends on the host (its sandbox origin's storage); where storage is
+unavailable, widgets simply start from their original state.
+
+{% endif -%}
+The server is stateless: widget state lives in the view, so there is nothing to maintain. To change
+a widget that's already displayed, the model calls its tool again, which shows a new copy with the
+new state. To change widgets in place instead, scaffold again with `--state` (views then poll the
+endpoint, and each user change is stored){% if target in push_targets %}, plus `--push` so views hold a WebSocket open
+instead of polling{% endif %}.
+{%- else -%}
+Server-side state is on (`--state`{% if push %} `--push`{% endif %}): the model reads and changes displayed widgets in
+place with `anymcpapp_get_state` / `anymcpapp_set_state`, and each user change is stored
+{%- if target == "cloudflare" %} in a
+SQLite-backed Durable Object (`AnyMcpAppDurableObject`, bound as `ANYMCPAPP` in `wrangler.jsonc`;
+records expire 7 days after their last change){% else %} in the
+function instance's memory (`memoryStore()` in `src/app.js`; pass a shared store there for reliable
+`anymcpapp_set_state` across instances, see the anymcpapp USAGE){% endif %}.
+{%- if push %} Views hold a WebSocket open
+(`/anymcpapp/push/...`) and sync when the server rings it, so a displayed widget makes no requests
+until something changes. They poll only while the socket is down.
+{%- else %}
+Views poll the endpoint for the model's changes (every 2 s while visible, backing off to 30 s)
+{%- if target in push_targets %}; scaffold with `--push` to have them wait for a WebSocket ring instead{% endif %}.
+{%- endif %}
+{%- endif %}
+{%- if proxy %}
+
+The fetch proxy is on (`--proxy`): a widget can call `experimental.invoke("anymcpapp_fetch",
+{ requests: [{ url, offset?, length?, suffixLength? }] })` to have this function fetch URLs its CSP
+blocks (GET only, no headers but `Range`). Each call is one invocation, with a budget of
+{{ proxy_limits.max_requests }} subrequests and {{ proxy_limits.max_bytes_label }} of bodies{% if target == "cloudflare" %} (Workers Free: 50 subrequests per invocation){% endif %};
+requests over it come back with `retry: true`.
+{%- else %}
+
+To let widgets fetch data their CSP blocks through this function (e.g. Zarr stores a user points a
+widget at), scaffold again with `--proxy`.
+{%- endif %}
+
+Widgets:
+{% for w in widgets -%}
+- `{{ w.name }}`{% if w.summary %}: {{ w.summary }}{% endif %}
+{% endfor %}
+## Initial deployment
+
+1. `npm install`
+2. `npm run widgets` to generate `src/widgets.generated.js` (the widgets in `widgets/` with their
+   sources inlined, so the function needs no filesystem).
+3. Optionally, try the server locally with `npm run local` (http://127.0.0.1:3001/mcp).
+{% block deploy %}{% endblock %}
+
+Then add the MCP endpoint to your client (see [Connect](#connect)).
+
+Free tier: {% block free %}{% endblock %}
+
+## Connect
+
+MCP endpoint: {% block url %}{% endblock %}
+
+- **Claude** (web, desktop, mobile): Settings → Connectors → Add custom connector → paste the URL.
+- **Claude Code**: `claude mcp add --transport http {{ name }} <url>`
+- **VS Code / Cursor / others**: add an HTTP (Streamable HTTP) MCP server with the URL.
+
+{% if not state -%}
+The endpoint is public and unauthenticated. It only echoes tool arguments back as widget state,
+so it exposes no data, but anyone with the URL can use your free-tier quota.
+{%- else -%}
+{%- if allow_shared_state -%}
+**WARNING: scaffolded with `--allow-shared-state`, which is unsafe for more than one user.** The
+endpoint is public and unauthenticated, and every anonymous caller shares one widget-state scope:
+anyone who can reach it and holds a widget's instance id can read and change that widget, so one
+user's widget state can leak into another user's chat. Use this deployment only for local testing
+or behind access only you have. To serve several users, remove `allowSharedState` from
+`src/app.js` and add authentication or a per-user `scope`.
+{%- else -%}
+The endpoint is public and unauthenticated. Widget state is stored per user (under the caller's
+authenticated identity, or a `scope` you add in `src/app.js`), so as generated, anonymous callers
+get stateless widgets: nothing is stored for them. Add authentication or a `scope` returning a
+verified, per-user id to turn state on for them; never one several users share. (`--allow-shared-state`
+puts all anonymous callers in one shared scope instead: unsafe for more than one user.)
+{%- endif %}
+Anyone with the URL can use your free-tier quota.
+{%- if target == "cloudflare" %}
+Durable Objects on Workers Free: 100,000 requests/day (a user change is about two; a model change
+about three, including the ring) and 5 GB of storage.
+{%- endif %}
+{%- endif %}
+{%- if proxy %}
+
+**The fetch proxy is an open proxy for public https URLs** (it refuses localhost, private and
+link-local addresses, and `.internal` / `.local` names, but doesn't resolve hostnames). Anyone with
+the URL can fetch through it on your quota and IP. Narrow `allow` in `src/app.js` to the hosts your
+widgets read from, or put the endpoint behind authentication.
+{%- endif %}
+
+## Update an existing deployment
+
+Redeploying replaces the running code in place: the MCP endpoint URL stays the same, so connected
+clients need no changes{% if state %} (widget state stored in{% if target == "cloudflare" %} the Durable Object is kept{% else %} function memory is lost whenever an instance is replaced{% endif %}){% endif %}.
+
+1. Make your changes:
+   - **Widgets**: edit or add files in `widgets/` (`<name>.widget.json` manifests; see the anymcpapp
+     README). A new manifest becomes a new MCP tool.
+   - **anymcpapp**: `npm install anymcpapp@latest` to upgrade the library.
+   - **Server options** (e.g. turning `--state`{% if target in push_targets %}, `--push`{% endif %} or `--proxy` on or off): run `npx anymcpapp scaffold` again into
+     this directory with `--force` and the same `--name` (`{{ name }}`), so the same deployment is
+     updated rather than a new one created. `--force` overwrites the generated files, including
+     `src/app.js`, `package.json` and this README, so commit or back up your own edits first.
+2. `npm install && npm run widgets` to regenerate `src/widgets.generated.js`.
+3. Optionally, check the result locally with `npm run local` (http://127.0.0.1:3001/mcp).
+{% block update %}{% endblock %}
+
+Clients list tools when they connect, so after adding, removing or renaming a widget, reconnect (or
+refresh) the connector in your client to see the change.
+
+## Stop an existing deployment
+
+{% block stop %}{% endblock %}
+
+Then remove the connector from your MCP clients, since its URL no longer answers.

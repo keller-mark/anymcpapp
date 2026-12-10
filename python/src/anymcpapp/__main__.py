@@ -1,15 +1,22 @@
 """anymcpapp command line (Python server, opt-in for widgets that need Python).
 
-    anymcpapp [serve] WIDGET [...] [--stdio] [--host H] [--port P] [--public-url URL]
+    anymcpapp [serve] WIDGET [...] [--stdio] [--push] [--sync-interval MS] [--host H] [--port P] [--public-url URL]
     anymcpapp export module:WidgetClass [...] [--out DIR]
+    anymcpapp scaffold TARGET WIDGET [...] [--out DIR] [--state | --push | --local-state] [--proxy] ...
+    anymcpapp mcpb {node,python} WIDGET [...] [--out FILE] ...
 
 WIDGET is an anywidget class (``module:Class`` or ``path/to/script.py:Class``), or any spec
 ``npx anymcpapp`` accepts: a ``*.widget.json`` manifest or index (path or URL), a directory of
 manifests, an AFM ``.js`` file, an ESM URL, or ``npm:pkg@version/file.js``.
 
 ``serve`` runs the stateful Python server (validators, observers, @command work; the model can
-change state with ``anymcpapp_set_state``). ``export`` writes files for the frontend-only
+change state with ``anymcpapp_set_state``). Views poll it for the model's changes, or with
+``--push`` hold a WebSocket that the server rings. ``export`` writes files for the frontend-only
 server: ``npx anymcpapp DIR/<name>.widget.json``.
+
+``scaffold`` generates a deployable serverless project (Cloudflare, AWS, Vercel, Netlify, Deno,
+Google Cloud) and ``mcpb`` builds a double-clickable Claude Desktop bundle. The npm package runs
+the same commands: ``npx anymcpapp scaffold ...``.
 """
 
 from __future__ import annotations
@@ -65,11 +72,27 @@ def _serve(argv: list[str]) -> None:
     p.add_argument("--port", type=int, default=int(os.environ.get("PORT", "3001")))
     p.add_argument("--public-url", default=os.environ.get("PUBLIC_URL"), help="URL browsers use to reach this server")
     p.add_argument("--stdio", action="store_true", help="use the stdio transport")
+    p.add_argument(
+        "--push",
+        action="store_true",
+        help="views hold a WebSocket to this process and sync when the model changes their widget, instead of "
+        "polling. Served at --public-url when set, otherwise on --host at a free port (stdio and HTTP alike)",
+    )
+    p.add_argument(
+        "--sync-interval",
+        type=int,
+        metavar="MS",
+        help="how often views poll for the model's changes (default 2000; 0: never; with --push, only while the "
+        "socket is down)",
+    )
     args = p.parse_args(argv)
+    if args.sync_interval is not None and args.sync_interval < 0:
+        p.error("--sync-interval must be >= 0")
 
     from ._synth import load_spec
 
-    app = AnyMcpApp(args.name, public_url=args.public_url, host=args.host, port=args.port)
+    extra = {} if args.sync_interval is None else {"sync_interval_ms": args.sync_interval}
+    app = AnyMcpApp(args.name, public_url=args.public_url, host=args.host, port=args.port, push=args.push, **extra)
     for ref in args.widgets:
         if _is_class_ref(ref):
             app.add_widget(_load(ref))
@@ -106,10 +129,21 @@ def _export(argv: list[str]) -> None:
     print(f"\nrun: npx anymcpapp {' '.join(manifests)}", file=sys.stderr)
 
 
+def _tool(command: str, argv: list[str]) -> None:
+    """``scaffold`` and ``mcpb``, imported only when used."""
+    if command == "scaffold":
+        from ._scaffold import main as run
+    else:
+        from ._mcpb import main as run
+    run(argv)
+
+
 def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "export":
         _export(argv[1:])
+    elif argv and argv[0] in ("scaffold", "mcpb"):
+        _tool(argv[0], argv[1:])
     elif argv and argv[0] == "serve":
         _serve(argv[1:])
     else:

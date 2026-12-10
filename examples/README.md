@@ -5,6 +5,7 @@
 | [`counter/`](counter) | `Counter`, `Tripler`, `Clicker`: minimal widgets used by the e2e tests | (not published) | (not published) |
 | [`bar-chart/`](bar-chart) | a D3 bar chart (D3 imported from esm.sh) | `anymcpapp-example-bar-chart` | `anymcpapp-example-bar-chart` |
 | [`todo-list/`](todo-list) | a React todo list (React + htm imported from esm.sh, no build step) | `anymcpapp-example-todo-list` | `anymcpapp-example-todo-list` |
+| [`vitessce/`](vitessce) | [Vitessce](https://vitessce.io) from a JSON view config (imported from esm.sh; data on vitessce.io, S3, GCS or R2, declared with `_csp`; Zarr stores elsewhere through the server's fetch proxy / an `@command`) | `anymcpapp-example-vitessce` | `anymcpapp-example-vitessce` |
 
 Each published example has the same layout:
 
@@ -17,7 +18,8 @@ Each published example has the same layout:
       __init__.py           the anywidget class (+ main())
       widget.js, widget.css its front-end module, loaded with _esm = Path(...)
   exported/                 npm package anymcpapp-example-<example>
-    package.json, bin.mjs   bin runs `anymcpapp [options] <this directory>`
+    package.json, bin.mjs   bin runs `anymcpapp [command] [options] <this directory>`
+                            (serve, static, bundle, scaffold, mcpb; named after the package)
     <tool>.js/.css/.widget.json   written by `anymcpapp export` (don't edit by hand)
 ```
 
@@ -31,11 +33,22 @@ uvx anymcpapp-example-bar-chart --stdio      # Python server (validators/observe
 npx -y anymcpapp-example-bar-chart           # frontend-only server (stateless)
 ```
 
+Deploy one to a serverless free tier, or package it for Claude Desktop, with the `scaffold` and
+`mcpb` commands of the anymcpapp CLIs (see each example's README):
+
+```sh
+npx -y anymcpapp-example-bar-chart scaffold cloudflare   # → anymcpapp-cloudflare/ (or aws, vercel, netlify, deno, gcp)
+npx -y anymcpapp-example-bar-chart mcpb node             # → anymcpapp-example-bar-chart.mcpb (frontend-only server)
+uvx anymcpapp mcpb python anymcpapp_example_bar_chart:BarChart --with anymcpapp-example-bar-chart \
+  --name anymcpapp-example-bar-chart                     # → the same, with the Python server
+```
+
 From this checkout, without publishing:
 
 ```sh
 uv run --with-editable python --with-editable examples/bar-chart/python anymcpapp-example-bar-chart --stdio
-node js/dist/cli.js examples/bar-chart/exported    # after building js/
+node js/dist/cli.js examples/bar-chart/exported    # after building js/ (pnpm run build:all)
+node js/dist/cli.js scaffold cloudflare examples/bar-chart/exported --out /tmp/bar-chart-cloudflare
 ```
 
 ## Release
@@ -67,7 +80,7 @@ its published name, so they install on any machine (see
 [Portable `.mcpb` bundles](../USAGE.md#portable-mcpb-bundles)):
 
 ```sh
-(cd js && pnpm install && pnpm run build)   # mcpb/build.py needs the JS build
+(cd js && pnpm install && pnpm run build)   # anymcpapp mcpb (from this checkout) bundles js/dist
 uv run examples/release.py mcpb bar-chart
 # -> examples/dist/anymcpapp-example-bar-chart-node.mcpb    (frontend-only server, bundled)
 # -> examples/dist/anymcpapp-example-bar-chart-python.mcpb  (Python server, installed by uv)
@@ -76,8 +89,8 @@ uv run examples/release.py mcpb bar-chart
 These run the equivalent of:
 
 ```sh
-uv run mcpb/build.py node npm:anymcpapp-example-bar-chart@0.1.0/bar_chart.widget.json
-uv run mcpb/build.py python anymcpapp_example_bar_chart:BarChart --with anymcpapp-example-bar-chart==0.1.0
+npx anymcpapp mcpb node npm:anymcpapp-example-bar-chart@0.1.0/bar_chart.widget.json
+uvx anymcpapp mcpb python anymcpapp_example_bar_chart:BarChart --with anymcpapp-example-bar-chart==0.1.0
 ```
 
 - **node**: the manifest, ESM and CSS are fetched from jsDelivr when a widget is shown, and D3 /
@@ -87,4 +100,4 @@ uv run mcpb/build.py python anymcpapp_example_bar_chart:BarChart --with anymcpap
 
 `--local` builds from this checkout instead, before anything is published: the node bundle
 inlines the exported files (portable), and the python bundle depends on the local
-`examples/<example>/python` path (works only on this machine; `build.py` warns about it).
+`examples/<example>/python` path (works only on this machine; `anymcpapp mcpb` warns about it).

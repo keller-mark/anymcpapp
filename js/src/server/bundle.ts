@@ -1,7 +1,7 @@
 /**
  * `anymcpapp bundle`: turn widget specs into a JS module with their sources inlined, so a deployed
  * serverless function never touches a filesystem and every platform bundler handles it. The
- * serverless projects themselves are generated from Jinja templates by `serverless/scaffold.py`.
+ * serverless projects themselves are generated from Jinja templates by `anymcpapp scaffold`.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";

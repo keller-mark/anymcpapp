@@ -32,6 +32,20 @@ def origin_of(url: str) -> str:
     return f"{p.scheme}://{p.netloc}"
 
 
+def merge_csp(*parts: dict[str, list[str]] | None) -> dict[str, list[str]]:
+    """Union of CSP domain dicts (``{"connectDomains": [...], ...}``), each list sorted and de-duplicated."""
+    out: dict[str, set[str]] = {}
+    for part in parts:
+        for key, domains in (part or {}).items():
+            out.setdefault(key, set()).update(domains or [])
+    return {key: sorted(domains) for key, domains in out.items() if domains}
+
+
+def class_csp(cls: type) -> dict[str, list[str]]:
+    """CSP domains a widget class declares with a ``_csp`` class attribute (``{"connectDomains": [...]}``)."""
+    return merge_csp(getattr(cls, "_csp", None) or {})
+
+
 def import_origins(esm: str) -> set[str]:
     """Origins of absolute-URL imports in an ESM source (e.g. ``import * as d3 from "https://esm.sh/d3"``)."""
     return set(_IMPORT_ORIGIN.findall(esm))

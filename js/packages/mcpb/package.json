@@ -1,0 +1,29 @@
+{
+  "name": "@anymcpapp/mcpb",
+  "version": "0.3.0",
+  "description": "Build double-clickable MCP Bundles (.mcpb) for Claude Desktop from anywidget front-end modules",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node ../../scripts/build-package.mjs mcpb",
+    "prepublishOnly": "pnpm run build"
+  },
+  "dependencies": {
+    "anymcpapp": "workspace:^",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.2",
+    "nunjucks": "^3.2.4"
+  },
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "bin": {
+    "anymcpapp-mcpb": "dist/cli.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "dist"
+  ]
+}

@@ -1,0 +1,23 @@
+{% extends "_common/README.md.jinja" %}
+{% block title %}Netlify Functions{% endblock %}
+{% block free %}Free plan: 125,000 function invocations/month, no card required.{% endblock %}
+{% block deploy -%}
+4. `npx netlify login`.
+5. `npm run deploy`. The first run asks to create (or link) a site; name it `{{ name }}` to get the
+   URL below. The link is saved in `.netlify/` in this directory.
+
+Or push this directory to GitHub and import it at https://app.netlify.com/start: it deploys now and
+on every push.
+{%- endblock %}
+{% block update -%}
+4. `npm run deploy` again from this directory (it reuses the site linked in `.netlify/`; elsewhere,
+   run `npx netlify link` first), or, if you imported a repository, commit and push. The URL stays
+   the same.
+{%- endblock %}
+{% block stop -%}
+1. In https://app.netlify.com, open the site, then *Site configuration → General → Danger zone →
+   Delete this site*, and confirm. (Or `npx netlify sites:delete <site-id>`; `npx netlify status`
+   shows the id.)
+2. Optionally, delete `.netlify/` here, which still points at the deleted site.
+{%- endblock %}
+{% block url %}https://{{ name }}.netlify.app/mcp{% endblock %}

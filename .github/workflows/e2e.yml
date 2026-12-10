@@ -1,0 +1,81 @@
+name: E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    name: Browser (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: js/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: js/pnpm-lock.yaml
+      - name: Build JS
+        working-directory: js
+        run: pnpm install --frozen-lockfile && pnpm run build
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: python/uv.lock
+      - name: Install Playwright browser
+        run: uv run --no-project --python 3.12 --with "playwright>=1.55" playwright install --with-deps ${{ matrix.browser }}
+      - name: Run e2e/run.py
+        run: uv run --python 3.12 e2e/run.py --browsers ${{ matrix.browser }}
+
+  serverless:
+    name: Serverless (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [cloudflare, aws, vercel, netlify, deno, gcp, cloudflare-push, deno-push]
+    env:
+      WORK: ${{ github.workspace }}/.e2e-work
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: js/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24" # wrangler needs >= 22.12
+          cache: pnpm
+          cache-dependency-path: js/pnpm-lock.yaml
+      - name: Install JS dependencies
+        working-directory: js
+        run: pnpm install --frozen-lockfile
+      - uses: astral-sh/setup-uv@v6
+      - name: Run e2e/serverless/run.sh
+        run: |
+          mkdir -p "$WORK"
+          e2e/serverless/run.sh ${{ matrix.target }}
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: serverless-${{ matrix.target }}-logs
+          path: ${{ env.WORK }}/*.log
+          if-no-files-found: ignore

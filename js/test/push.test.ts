@@ -96,7 +96,7 @@ describe("push server", () => {
 
   it("without publicUrl: no push URL over stdio, the request's own URL over HTTP", async () => {
     const { hub } = fakeHub();
-    const { client, app } = await connect({ push: hub });
+    const { client, app } = await connect({ push: hub, scope: (ctx) => (ctx?.requestInfo ? "user-1" : undefined) });
     expect((await display(client)).push_url).toBeUndefined();
 
     const url = "http://127.0.0.1:3001/prefix/mcp";
@@ -104,6 +104,19 @@ describe("push server", () => {
     expect(result.structuredContent[RESULT_KEY].push_url).toMatch(/^ws:\/\/127\.0\.0\.1:3001\/prefix\/anymcpapp\/push\/[0-9a-f]{32}$/);
     const read = await httpCall(app, url, "resources/read", { uri: "ui://anymcpapp/counter.html" });
     expect(read.contents[0]._meta.ui.csp.connectDomains).toContain("ws://127.0.0.1:3001");
+  });
+
+  it("gives anonymous HTTP callers no push socket (they have no state)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { hub } = fakeHub();
+    const { app } = await connect({ push: hub });
+    const url = "http://127.0.0.1:3001/mcp";
+    const result = await httpCall(app, url, "tools/call", { name: "counter", arguments: {} });
+    expect(result.structuredContent[RESULT_KEY]).toMatchObject({ backend: false });
+    expect(result.structuredContent[RESULT_KEY].push_url).toBeUndefined();
+    const read = await httpCall(app, url, "resources/read", { uri: "ui://anymcpapp/counter.html" });
+    expect(read.contents[0]._meta.ui.csp.connectDomains).not.toContain("ws://127.0.0.1:3001");
+    warn.mockRestore();
   });
 
   it("routes WebSocket upgrades to the hub, under any prefix", async () => {
