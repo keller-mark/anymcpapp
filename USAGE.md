@@ -10,8 +10,10 @@ Python script with a widget class, or an anymcpapp manifest.
 
 The commands use the widgets in [`examples/`](examples) and run from the root of a clone of this
 repository: the click counter in [`examples/counter/`](examples/counter) (`Clicker` and `Counter`
-in `demo_widgets.py`, and their exports in `exported/`) and the published
-[bar chart](examples/bar-chart). Swap in your own files.
+in `demo_widgets.py`, and their exports in `exported/`) and the bar chart from
+[`examples/bar-chart/`](examples/bar-chart), published to npm and PyPI as
+`anymcpapp-example-bar-chart` 0.1.0. Swap in your own files. For a walkthrough from your own
+anywidget package to a deployed MCP App, see [`examples/`](examples).
 
 - **stdio** works in clients that start local MCP servers: Claude Desktop, Claude Code, VS Code,
   Cursor. Each user runs the server on their own machine, so nobody hosts anything.
@@ -174,7 +176,9 @@ uvx anymcpapp mcpb python examples/counter/exported/clicker.widget.json
 
 - `--with PKG` adds a dependency (repeatable), such as a package your widget imports or the package
   that provides a `package.module:Class` widget.
-- `--include PATH` bundles extra files or directories next to the script, such as modules it imports.
+- `--include PATH` bundles extra files or directories, such as modules a script imports. They are
+  importable, so `--include src/my_widgets` bundles a local package for a `my_widgets:MyWidget`
+  widget without publishing it.
 - `--push` and `--sync-interval MS` are passed to the bundled server. `--local-state` and `--proxy`
   are for `node` bundles only. The Python server always keeps state, and widgets fetch through an
   `@anywidget.experimental.command`.
@@ -297,6 +301,15 @@ authentication is needed), but each view saves its widget's state in the user's 
 tool's result after the chat page is reloaded, the view starts from the saved state and tells the
 model about it in its context. Snapshots unused for 30 days are deleted.
 
+The model changes an already-displayed widget with `anymcpapp_set_state`, passing the widget
+name, the instance id from the widget tool's result, and only the keys to change. The server
+validates the patch against the widget's schema but stores nothing: the tool's result renders a
+one-line view of its own that writes the patch into `localStorage`. The widget's view, if it is
+displayed in the same sandbox origin, gets a `storage` event and applies the patch at once (and
+reports the new state to the model through its context); otherwise the instance starts from the
+patched state the next time it is shown. A replayed `anymcpapp_set_state` result (after a page
+reload) is not applied again, so it never undoes the user's later changes.
+
 ```sh
 npx anymcpapp --http --local-state examples/counter/exported/clicker.widget.json
 npx anymcpapp scaffold cloudflare examples/counter/exported/clicker.widget.json --local-state
@@ -304,11 +317,12 @@ npx anymcpapp scaffold cloudflare examples/counter/exported/clicker.widget.json 
 
 Limits: whether the state survives a reload depends on the host, because `localStorage` belongs
 to the view's sandbox origin, which the MCP Apps spec leaves to the host ("typically
-per-conversation"). Where storage is unavailable, widgets start from their original state. The
-model can't read or change the stored copy itself (there is no `anymcpapp_get_state` /
-`_set_state`); it sees the state through the view's model context and changes it through the
-view's app tools or a new widget tool call. Other views served from the same sandbox origin can
-read the same `localStorage`.
+per-conversation"). Where storage is unavailable, widgets start from their original state, and
+`anymcpapp_set_state` can't reach them. Live updates from `anymcpapp_set_state` need the host to
+give its result's view the same sandbox origin as the widget's view (each host decides); where it
+doesn't, the change applies only when the widget is shown again in that origin. There is no
+`anymcpapp_get_state`: the model sees the state through the views' model context. Other views
+served from the same sandbox origin can read and write the same `localStorage`.
 
 **Who can reach stored state.** Every record is scoped to the caller that displayed the widget.
 A caller in another scope gets "unknown widget instance", even with the id, and its `restore`
@@ -539,7 +553,8 @@ yours. To define a portable bundle:
   (`--with numpy`) or a URL (`--with "my-pkg @ git+https://github.com/you/my-pkg@v1.0"`), never
   `./my-pkg`, `-e ...` or `file://...`: `anymcpapp mcpb` warns about these, since they aren't in the
   bundle. A `package.module:Class` widget needs its package on PyPI or a git host, added with
-  `--with`; otherwise reference the script as `script.py:Class` so it's copied in.
+  `--with`, or its directory bundled with `--include` (its own dependencies then go in `--with`);
+  otherwise reference the script as `script.py:Class` so it's copied in.
 - **Bundle what scripts read.** Add the modules and data files a `script.py:Class` uses with
   `--include` (they're placed next to the script), and open data relative to the script
   (`Path(__file__).parent / "data.csv"`), not by absolute path or relative to the working
@@ -607,7 +622,7 @@ https://cdn.jsdelivr.net/npm/anymcpapp-example-bar-chart@0.1.0/bar_chart.js
 npm:anymcpapp-example-bar-chart@0.1.0/bar_chart.js     # shorthand for the jsDelivr URL
 ```
 
-(`bar_chart.js` is [`examples/bar-chart/exported/bar_chart.js`](examples/bar-chart/exported/bar_chart.js),
+(`bar_chart.js` is the export of [`examples/bar-chart/`](examples/bar-chart) by `anymcpapp export`,
 as published to npm.)
 
 The widget's view imports the module straight from that URL. The host must send CORS headers
@@ -619,7 +634,7 @@ To publish your own widgets as static files (plus a `widgets.json` index and a l
 copy-paste client config):
 
 ```sh
-npx anymcpapp static --out docs examples/counter/exported examples/bar-chart/exported
+npx anymcpapp static --out docs examples/counter/exported
 git add docs && git commit -m "Publish widgets" && git push   # GitHub: Settings → Pages → main, /docs
 ```
 
@@ -686,7 +701,7 @@ class Counter(anywidget.AnyWidget):
   `--with-editable .` for a local package. A published package works as `package.module:Class`,
   e.g. `uvx --with anymcpapp-example-bar-chart anymcpapp --stdio anymcpapp_example_bar_chart:BarChart`.
 - Declare the origins the widget fetches data from (or embeds) with a `_csp` class attribute,
-  as the [Vitessce example](examples/vitessce/python/src/anymcpapp_example_vitessce/__init__.py)
+  as the [Vitessce example](examples/vitessce/src/vitessce_widget/__init__.py)
   does (`_csp = {"connectDomains": DATA_DOMAINS, "resourceDomains": DATA_DOMAINS}`). Both servers add them to the
   view's CSP, and `export` writes them into the manifest's `csp`. Plain anywidget ignores it.
 - **Python server:** use the class as-is; everything runs.
@@ -721,8 +736,8 @@ initial state, and the model is told each key's type, default and description:
 }
 ```
 
-Optional keys, as in
-[`examples/vitessce/exported/vitessce.widget.json`](examples/vitessce/exported/vitessce.widget.json):
+Optional keys, as in the manifest `anymcpapp export` writes for the
+[Vitessce example](examples/vitessce):
 - `initialState`: state that is not a tool argument (Vitessce's `_data_domains`).
 - `csp`: `connectDomains` / `resourceDomains` the widget fetches from or embeds (Vitessce's data
   hosts).
@@ -775,7 +790,7 @@ a Zarr store the user points the widget at (this is what the
 [Vitessce example](examples/vitessce) does):
 
 ```js
-// examples/vitessce/exported/vitessce.js (createProxyFetch, simplified)
+// examples/vitessce/src/vitessce_widget/widget.js (createProxyFetch, simplified)
 // batch: [{ request: { url, offset?, length?, suffixLength? }, resolve, reject }, ...]
 const [response, buffers] = await experimental.invoke(
   "anymcpapp_fetch",

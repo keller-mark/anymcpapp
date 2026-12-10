@@ -20,11 +20,17 @@
  * it, even with the instance id. A caller with no scope of its own (anonymous HTTP, unless
  * `allowSharedState`) gets no server-side state at all: its widgets are stateless. Widgets that
  * need Python (validators, observers, commands) use the Python server.
+ *
+ * Opt-in browser-local state (`localState`, CLI `--local-state`): nothing is stored server-side;
+ * views keep their state in `localStorage`. The model changes a displayed widget with
+ * `anymcpapp_set_state` (widget name, instance id, patch): the server only validates the patch,
+ * and the tool's result view writes it to `localStorage`, where the widget's view picks it up.
  */
 import { fromJsonSchema, McpServer, createMcpHandler, type CallToolResult, type McpRequestContext } from "@modelcontextprotocol/server";
 import {
   COMM_TOOL,
   INVOKE_TOOL,
+  LOCAL_PATCH_KEY,
   PROTOCOL_VERSION,
   RESULT_KEY,
   type CommData,
@@ -33,6 +39,7 @@ import {
   type CommToolResult,
   type InvokeToolArgs,
   type InvokeToolResult,
+  type LocalPatchPayload,
   type Source,
   type WidgetPayload,
 } from "../protocol.ts";
@@ -54,7 +61,7 @@ import {
 } from "./widget.ts";
 
 export const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 
 export interface AnyMcpAppOptions {
   /** The bundled view runtime (dist/anymcpapp.js; `import runtime from "anymcpapp/runtime-source"`). */
@@ -90,8 +97,13 @@ export interface AnyMcpAppOptions {
    * its widget's state in the browser's `localStorage` under the instance id and reads it back
    * when the host displays the same instance again (e.g. replays the tool result after the chat
    * page is reloaded). Nothing is stored on the server, so no per-user scope is needed. Whether a
-   * reload keeps it depends on the host's sandbox origin; the model's changes still go through
-   * the view's app tools or a new widget tool call.
+   * reload keeps it depends on the host's sandbox origin.
+   *
+   * The model changes a displayed widget with `anymcpapp_set_state` (`widget`, `instance`,
+   * `state`): the server validates the patch and returns it to a small view of its own, which
+   * writes it to `localStorage`; the widget's view, if displayed in the same sandbox origin,
+   * applies it at once, and later displays of the instance start from it. (There is no
+   * `anymcpapp_get_state`: the model sees the state through the views' model context.)
    */
   localState?: boolean;
   /** How often the view polls for the model's changes (ms), backing off when idle. 0: never. Default 2000. */
@@ -219,6 +231,7 @@ const HTML = (title: string, runtime: string) => `<!DOCTYPE html>
 <title>${title}</title>
 <style>
   html, body { margin: 0; padding: 0; background: transparent; }
+  .anymcpapp-patch { margin: 4px 8px; font: 12px/1.4 system-ui, sans-serif; opacity: 0.7; }
   .anymcpapp-error { margin: 8px; padding: 8px; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; color: #b42318; }
 </style>
 </head>
@@ -309,7 +322,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
   for (const w of widgets) {
     validateDefinition(w);
     if (byName.has(w.name)) throw new Error(`duplicate widget name ${w.name}`);
-    if ((store || commands.size) && RESERVED_NAMES.has(w.name)) throw new Error(`widget name ${w.name} is reserved`);
+    if ((store || localState || commands.size) && RESERVED_NAMES.has(w.name)) throw new Error(`widget name ${w.name} is reserved`);
     byName.set(w.name, w);
   }
 
@@ -396,7 +409,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
     if (scope && push && base) payload.push_url = `${toWs(base)}${PUSH_PREFIX}${await pushChannel(await scope.key(instance))}`;
     const summary = truncate(JSON.stringify(state));
     return {
-      content: [{ type: "text", text: resultText(w.name, instance, summary, backend) }],
+      content: [{ type: "text", text: resultText(w.name, instance, summary, backend, !backend && localState) }],
       structuredContent: { [RESULT_KEY]: payload },
     };
   }
@@ -581,6 +594,66 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
     );
   }
 
+  const LOCAL_PATCH_URI = `ui://anymcpapp/${SET_STATE_TOOL}.html`;
+
+  /** Local state: validate the model's patch and hand it to the browser (see `LocalPatchPayload`). */
+  function localSetState(widget: string, instance: string, patch: Record<string, unknown>): ToolResult {
+    const w = byName.get(widget);
+    if (!w) return errorResult(`unknown widget ${JSON.stringify(widget)} (served: ${[...byName.keys()].join(", ")})`);
+    if (!INSTANCE_ID.test(instance)) return errorResult(`invalid instance id ${JSON.stringify(instance)}`);
+    const errors = patch && typeof patch === "object" && Object.keys(patch).length
+      ? validatePatch(patch, w.inputSchema)
+      : ["pass at least one state key to change"];
+    if (errors.length) return errorResult(`Not changed: ${errors.join("; ")}.`);
+    const payload: LocalPatchPayload = {
+      version: PROTOCOL_VERSION,
+      widget,
+      instance,
+      patch_id: crypto.randomUUID().replaceAll("-", ""),
+      state: patch,
+    };
+    const text =
+      `Sent ${truncate(JSON.stringify(patch))} to the "${widget}" widget (instance "${instance}"). The user's browser ` +
+      "applies it to the displayed widget, and to the widget when it is shown again. The widget's state is " +
+      "reported back to you once it changes.";
+    return { content: [{ type: "text", text }], structuredContent: { [LOCAL_PATCH_KEY]: payload } };
+  }
+
+  function registerLocalSetStateTool(server: McpServer): void {
+    server.registerTool(
+      SET_STATE_TOOL,
+      {
+        description:
+          "Change the state of a widget displayed to the user. `widget` is the widget tool's name and `instance` " +
+          "the id from its result. `state` holds only the keys to change (each widget tool's description lists " +
+          "its keys and types). The change is applied in the user's browser.",
+        inputSchema: fromJsonSchema<{ widget: string; instance: string; state: Record<string, unknown> }>({
+          type: "object",
+          properties: {
+            widget: { type: "string", enum: [...byName.keys()], description: "Name of the widget tool that displayed the widget" },
+            instance: { type: "string", description: "Instance id from the widget tool's result" },
+            state: { type: "object", description: "The keys to change and their new values", additionalProperties: true },
+          },
+          required: ["widget", "instance", "state"],
+        } as any),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+        _meta: { ui: { resourceUri: LOCAL_PATCH_URI }, "ui/resourceUri": LOCAL_PATCH_URI },
+      },
+      async ({ widget, instance, state }: { widget: string; instance: string; state: Record<string, unknown> }) =>
+        localSetState(widget, instance, state),
+    );
+    server.registerResource(`${SET_STATE_TOOL} view`, LOCAL_PATCH_URI, { mimeType: RESOURCE_MIME_TYPE }, async () => ({
+      contents: [
+        {
+          uri: LOCAL_PATCH_URI,
+          mimeType: RESOURCE_MIME_TYPE,
+          text: HTML(SET_STATE_TOOL, options.runtimeJs),
+          _meta: { ui: { csp: { resourceDomains: [], connectDomains: [] } } },
+        },
+      ],
+    }));
+  }
+
   /** `ctx`: the HTTP request context (`createMcpHandler` passes it); omitted for stdio and other connections. */
   function createServer(ctx?: McpRequestContext): McpServer {
     const server = new McpServer({ name: options.name ?? "anymcpapp", version: VERSION });
@@ -595,6 +668,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
     // Views open their push socket at the base's ws(s) origin: the CSP must allow it.
     const pushOrigin = push && scope && base ? originOf(toWs(base)) : null;
     if (scope) registerStateTools(server, scope);
+    else if (localState) registerLocalSetStateTool(server);
     if (commands.size) registerInvokeTool(server, ctx);
     for (const w of widgets) {
       const uri = `ui://anymcpapp/${w.name}.html`;
@@ -606,6 +680,7 @@ export function createAnyMcpApp(widgets: WidgetDefinition[], options: AnyMcpAppO
           backend: scope !== null,
           python: false,
           modelContext: w.modelContext !== false,
+          localState: scope === null && localState,
         });
       server.registerTool(
         w.name,

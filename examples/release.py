@@ -2,27 +2,28 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Export, build, publish and bundle the example widget packages.
+"""Export, build, publish and bundle the published example (``published-counter/``).
 
-Each example directory with ``python/pyproject.toml`` (and a ``[tool.anymcpapp-example]`` table
-naming its widget class) is published twice under the same name, ``anymcpapp-example-<dir>``:
+Most examples are only used locally. Each example directory with ``python/pyproject.toml`` (and a
+``[tool.anymcpapp-example]`` table naming its widget class) is published twice under one name:
 
-- ``<dir>/python/``: a PyPI package. ``uvx anymcpapp-example-<dir> --stdio`` runs the Python server.
-- ``<dir>/exported/``: an npm package with the frontend-only export of the same class.
-  ``npx -y anymcpapp-example-<dir>`` runs the frontend-only server.
+- ``<dir>/python/``: a PyPI package, the plain anywidget (no anymcpapp dependency).
+  ``uvx --with <package> anymcpapp --stdio module:Class`` runs the Python server.
+- ``<dir>/npm/``: an npm package with the frontend-only export of the same class, written by
+  ``anymcpapp export``. ``npx -y anymcpapp npm:<package>/<tool>.widget.json`` serves it.
 
     uv run examples/release.py list
     uv run examples/release.py version 0.2.0 [EXAMPLE...]  # set both packages' versions
-    uv run examples/release.py export [EXAMPLE...]         # regenerate exported/ from the Python class
+    uv run examples/release.py export [EXAMPLE...]         # regenerate npm/ from the Python class
     uv run examples/release.py build [EXAMPLE...]          # export, then wheel + sdist + npm tarball -> examples/dist/
     uv run examples/release.py publish [EXAMPLE...] [--dry-run]   # build, then npm publish + uv publish
     uv run examples/release.py mcpb [EXAMPLE...] [--local]        # node + python .mcpb files -> examples/dist/
 
-EXAMPLE is a directory name (``bar-chart``); the default is every example. ``mcpb`` builds bundles
-that reference the *published* packages (``npm:anymcpapp-example-<dir>@<version>/...`` and
-``--with anymcpapp-example-<dir>==<version>``), so they work on any machine: publish first. With
-``--local`` it builds from this checkout instead (the node bundle inlines the files and is still
-portable; the python bundle points at a local path and only works on this machine).
+EXAMPLE is a directory name (``published-counter``); the default is every published example.
+``mcpb`` builds bundles that reference the *published* packages (``npm:<package>@<version>/...``
+and ``--with <package>==<version>``), so they work on any machine: publish first. With ``--local``
+it builds from this checkout instead (the node bundle inlines the exported files, and the python
+bundle includes the package's source with ``--include``; both are still portable).
 
 Publishing uses your normal credentials: ``npm login`` (or an ``.npmrc`` token) for npm, and
 ``UV_PUBLISH_TOKEN`` or trusted publishing for PyPI.
@@ -57,8 +58,13 @@ class Example:
         return self.dir / "python"
 
     @property
-    def exported(self) -> Path:
-        return self.dir / "exported"
+    def npm(self) -> Path:
+        return self.dir / "npm"
+
+    @property
+    def module_dir(self) -> Path:
+        """The package's source directory (``python/src/<module>``), for ``mcpb --include``."""
+        return self.python / "src" / self.widget.partition(":")[0].split(".")[0]
 
     @property
     def tool(self) -> str:
@@ -97,7 +103,7 @@ def set_version(ex: Example, version: str) -> None:
     if n != 1:
         sys.exit(f"no version line in {pyproject}")
     pyproject.write_text(text)
-    pkg_json = ex.exported / "package.json"
+    pkg_json = ex.npm / "package.json"
     pkg = json.loads(pkg_json.read_text())
     pkg["version"] = version
     pkg_json.write_text(json.dumps(pkg, indent=2) + "\n")
@@ -105,7 +111,7 @@ def set_version(ex: Example, version: str) -> None:
 
 
 def check_versions(ex: Example) -> None:
-    npm = json.loads((ex.exported / "package.json").read_text())
+    npm = json.loads((ex.npm / "package.json").read_text())
     if npm["name"] != ex.package or npm["version"] != ex.version:
         sys.exit(
             f"{ex.dir.name}: npm package is {npm['name']}@{npm['version']} but PyPI package is "
@@ -114,11 +120,11 @@ def check_versions(ex: Example) -> None:
 
 
 def export(ex: Example) -> None:
-    """Regenerate exported/<tool>.{js,css,widget.json} with this checkout's anymcpapp."""
-    for old in ex.exported.glob(f"{ex.tool}.*"):
+    """Regenerate npm/<tool>.{js,css,widget.json} with this checkout's anymcpapp."""
+    for old in ex.npm.glob(f"{ex.tool}.*"):
         old.unlink()
     run(["uv", "run", "--isolated", "--no-project", "--with-editable", str(ROOT / "python"),
-         "--with-editable", str(ex.python), "anymcpapp", "export", ex.widget, "--out", str(ex.exported)])
+         "--with-editable", str(ex.python), "anymcpapp", "export", ex.widget, "--out", str(ex.npm)])
 
 
 def build(ex: Example) -> Path:
@@ -128,13 +134,13 @@ def build(ex: Example) -> Path:
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     run(["uv", "build", "--out-dir", str(out / "python"), str(ex.python)])
-    run(["npm", "pack", "--pack-destination", str(out)], cwd=ex.exported)
+    run(["npm", "pack", "--pack-destination", str(out)], cwd=ex.npm)
     return out
 
 
 def publish(ex: Example, dry_run: bool) -> None:
     out = build(ex)
-    run(["npm", "publish", "--access", "public", *(["--dry-run"] if dry_run else [])], cwd=ex.exported)
+    run(["npm", "publish", "--access", "public", *(["--dry-run"] if dry_run else [])], cwd=ex.npm)
     run(["uv", "publish", *(["--dry-run"] if dry_run else []), *map(str, sorted([*(out / "python").glob("*.whl"), *(out / "python").glob("*.tar.gz")]))])
 
 
@@ -143,11 +149,11 @@ def mcpb(ex: Example, local: bool) -> None:
     DIST.mkdir(exist_ok=True)
     build_py = ["uv", "run", "--project", str(ROOT / "python"), "anymcpapp", "mcpb"]
     common = ["--name", ex.package, "--version", ex.version,
-              "--display-name", ex.package.removeprefix("anymcpapp-example-").replace("-", " ").title() + " (anymcpapp example)"]
+              "--display-name", ex.dir.name.replace("-", " ").title() + " (anymcpapp example)"]
     if local:
         export(ex)
-        node_src = [str(ex.exported)]
-        python_src = [ex.widget, "--with", f"{ex.package} @ {ex.python.as_uri()}"]
+        node_src = [str(ex.npm)]
+        python_src = [ex.widget, "--include", str(ex.module_dir)]
     else:
         node_src = [f"npm:{ex.package}@{ex.version}/{ex.tool}.widget.json"]
         python_src = [ex.widget, "--with", f"{ex.package}=={ex.version}"]
@@ -162,7 +168,7 @@ def main(argv: list[str] | None = None) -> None:
     v = sub.add_parser("version", help="set the version of both packages")
     v.add_argument("version")
     v.add_argument("examples", nargs="*")
-    for name, help_ in [("export", "regenerate exported/ from the Python class"),
+    for name, help_ in [("export", "regenerate npm/ from the Python class"),
                         ("build", "export, then build the wheel, sdist and npm tarball into examples/dist/"),
                         ("publish", "build, then publish to npm and PyPI"),
                         ("mcpb", "build node and python .mcpb bundles into examples/dist/")]:

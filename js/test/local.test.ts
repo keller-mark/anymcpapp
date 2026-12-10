@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AnyMcpAppRuntime, type AppLike } from "../src/app.ts";
 import { LOCAL_STATE_MAX_AGE_MS, loadLocalState, pruneLocalState, saveLocalState } from "../src/local.ts";
-import { PROTOCOL_VERSION, RESULT_KEY, type WidgetPayload } from "../src/protocol.ts";
+import { LOCAL_PATCH_KEY, PROTOCOL_VERSION, RESULT_KEY, type LocalPatchPayload, type WidgetPayload } from "../src/protocol.ts";
 
 const counterModule = {
   default: {
@@ -33,8 +33,10 @@ const payload = (overrides: Partial<WidgetPayload> = {}): WidgetPayload => ({
   ...overrides,
 });
 
+const shown: AppLike[] = [];
+
 /** A fresh view (a fresh iframe after a reload) that receives `p`. */
-async function show(p: WidgetPayload) {
+async function show(p: WidgetPayload | { [LOCAL_PATCH_KEY]: LocalPatchPayload }) {
   const app: AppLike & { contexts: any[] } = {
     ontoolresult: undefined,
     onhostcontextchanged: undefined,
@@ -49,12 +51,16 @@ async function show(p: WidgetPayload) {
   const root = document.createElement("div");
   const runtime = new AnyMcpAppRuntime({ root, app, modelContextDebounceMs: 0, loadModule: async () => ({ module: counterModule, method: "blob" }) });
   await runtime.start();
-  app.ontoolresult!({ structuredContent: { [RESULT_KEY]: p } });
+  shown.push(app);
+  app.ontoolresult!({ structuredContent: LOCAL_PATCH_KEY in p ? p : { [RESULT_KEY]: p } });
   await runtime.whenIdle();
   return { app, root, runtime, button: () => root.querySelector("button")! };
 }
 
-afterEach(() => localStorage.clear());
+afterEach(async () => {
+  for (const app of shown.splice(0)) await app.onteardown!(); // the iframes go away
+  localStorage.clear();
+});
 
 describe("local state (browser localStorage)", () => {
   it("survives a reload: a replayed tool result renders with the user's changes", async () => {
@@ -110,6 +116,44 @@ describe("local state (browser localStorage)", () => {
     expect(loadLocalState("w", "b")).toEqual({ n: 2 });
     expect(localStorage.getItem("anymcpapp:state:w:broken")).toBeNull();
     expect(localStorage.getItem("unrelated")).toBe("keep");
+  });
+
+  const patchResult = (state: Record<string, unknown>, patch_id = "p1") => ({
+    [LOCAL_PATCH_KEY]: { version: PROTOCOL_VERSION, widget: "counter", instance: "i1", patch_id, state },
+  });
+
+  /**
+   * A browser fires a `storage` event in every other same-origin document (here: the other views)
+   * when one writes localStorage. happy-dom has one window: fire them for the patch records.
+   */
+  function notifyOtherViews() {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)!;
+      if (key.startsWith("anymcpapp:patch:")) window.dispatchEvent(new StorageEvent("storage", { key, newValue: localStorage.getItem(key) }));
+    }
+  }
+
+  it("the model's set_state patch reaches the displayed view through localStorage", async () => {
+    const view = await show(payload());
+    const patchView = await show(patchResult({ count: 42 }));
+    notifyOtherViews();
+    expect(patchView.root.textContent).toContain("Changed count in the counter widget");
+    expect(patchView.root.querySelector(".anymcpapp-patch")!.getAttribute("data-outcome")).toBe("applied");
+    expect(view.button().textContent).toBe("count is 42"); // applied live
+    await new Promise((r) => setTimeout(r, 5));
+    expect(view.app.contexts.at(-1).structuredContent).toMatchObject({ instance: "i1", state: { count: 42 } });
+
+    // The user keeps going; a reload replays both results: the patch is not applied twice.
+    view.button().click();
+    const replayedPatch = await show(patchResult({ count: 42 }));
+    expect(replayedPatch.root.querySelector(".anymcpapp-patch")!.getAttribute("data-outcome")).toBe("already_applied");
+    expect((await show(payload())).button().textContent).toBe("count is 43");
+  });
+
+  it("a patch for an instance that is not displayed applies when it is shown", async () => {
+    await show(patchResult({ count: 9 }, "p2"));
+    expect((await show(payload())).button().textContent).toBe("count is 9");
+    expect((await show(payload({ instance: "i2" }))).button().textContent).toBe("count is 1");
   });
 
   it("is a silent no-op when storage is unavailable or full", async () => {

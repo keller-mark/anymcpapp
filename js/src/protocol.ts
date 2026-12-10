@@ -75,8 +75,9 @@ export interface WidgetPayload extends EncodedBuffers {
   /**
    * Frontend-only (`backend: false`) npx server with opt-in `localState`: the view keeps its
    * widget's state in the browser's `localStorage` under `instance`, and on a later display of the
-   * same instance (the host replaying this result, e.g. after a page reload) starts from it.
-   * Ignored when `backend` is true: server-side state and local state are mutually exclusive.
+   * same instance (the host replaying this result, e.g. after a page reload) starts from it. While
+   * displayed, it also applies patches the model sends with `anymcpapp_set_state` (see
+   * `LocalPatchPayload`). Ignored when `backend` is true: server-side state and local state are mutually exclusive.
    */
   local_state?: boolean;
   /**
@@ -84,6 +85,25 @@ export interface WidgetPayload extends EncodedBuffers {
    * INVOKE_TOOL instead of to a Python backend. Works with or without `backend`.
    */
   commands?: string[];
+}
+
+/**
+ * Key under which an npx `localState` server's `anymcpapp_set_state` result carries a
+ * `LocalPatchPayload`. The view that receives it does not render a widget: it writes the patch to
+ * the browser's `localStorage`, from where the target instance's view (if it is displayed in the
+ * same sandbox origin) applies it, and any later display of that instance starts from it.
+ */
+export const LOCAL_PATCH_KEY = "anymcpapp_local_patch";
+
+/** `structuredContent[LOCAL_PATCH_KEY]` of a local-state `anymcpapp_set_state` result. */
+export interface LocalPatchPayload {
+  version: number;
+  widget: string;
+  instance: string;
+  /** Unique per tool call: a replayed result (e.g. after a page reload) is not applied again. */
+  patch_id: string;
+  /** The keys to change (JSON values from the model). */
+  state: Record<string, unknown>;
 }
 
 export type CommData =

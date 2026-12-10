@@ -9,6 +9,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+# Packages and modules bundled with --include, so `package.module:Class` widgets import from here.
+sys.path.insert(1, os.path.join(HERE, "widgets"))
 
 from anymcpapp.__main__ import main  # noqa: E402
 

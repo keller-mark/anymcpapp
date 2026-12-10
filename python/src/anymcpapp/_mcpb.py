@@ -21,7 +21,8 @@ install && pnpm run build``), otherwise it installs the npm ``anymcpapp`` releas
 installs the dependencies from the bundle's ``pyproject.toml`` with uv. This anymcpapp package is
 vendored into the bundle, unless ``--anymcpapp REQUIREMENT`` names one for the host to install
 instead. Widgets: the same specs, plus ``script.py:Class`` (the script is copied in; add modules
-it imports with ``--include``) and ``package.module:Class`` (add the package with ``--with``).
+it imports with ``--include``) and ``package.module:Class`` (add the package with ``--with``, or
+bundle its directory with ``--include``: bundled files are importable).
 State is always kept server-side (in the Python process); ``--push`` and ``--sync-interval``
 choose how views learn about the model's changes.
 
@@ -343,7 +344,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--with", dest="with_", action="append", default=[], metavar="PKG",
                    help="python: extra dependency (repeatable), e.g. numpy or your widget package")
     p.add_argument("--include", action="append", default=[], metavar="PATH",
-                   help="python: extra file or directory to put next to bundled scripts (modules they import)")
+                   help="python: extra file or directory to bundle, importable by scripts and module:Class widgets "
+                        "(e.g. your widget package's directory)")
     p.add_argument("--anymcpapp", metavar="SPEC",
                    help="node: npm version spec of the anymcpapp to bundle (default: this checkout's JS build, or "
                         "the release matching this one). python: a requirement the host installs (e.g. "

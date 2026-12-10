@@ -152,9 +152,12 @@ def test_node_rejects_python_classes(specs):
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
 def test_python_bundle(specs, tmp_path):
     (specs / "helper_text.py").write_text(f"ESM = {ESM!r}\n")
+    pkg = specs / "src" / "my_pkg"  # a local package, bundled with --include rather than published
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text(SCRIPT.replace("from helper_text import ESM", f"ESM = {ESM!r}").replace("Plot", "Bars"))
     out = tmp_path / "py.mcpb"
-    b.build("python", [f"{specs}/my_widgets.py:Plot", str(specs / "counter.widget.json")],
-            args(out=str(out), with_=["six"], include=[str(specs / "helper_text.py")]))
+    b.build("python", [f"{specs}/my_widgets.py:Plot", str(specs / "counter.widget.json"), "my_pkg:Bars"],
+            args(out=str(out), with_=["six"], include=[str(specs / "helper_text.py"), str(pkg)]))
     manifest, names = contents(out)
     assert manifest["manifest_version"] == "0.4" and manifest["server"]["type"] == "uv"
     assert manifest["server"]["mcp_config"]["args"] == ["run", "--directory", "${__dirname}", "server/main.py"]
@@ -165,6 +168,7 @@ def test_python_bundle(specs, tmp_path):
     assert '"mcp>=1.26,<2"' in pyproject and '"six"' in pyproject
 
     assert "server/widgets/helper_text.py" in names  # --include: a module the script imports
+    assert "server/widgets/my_pkg/__init__.py" in names  # --include: a package for a module:Class widget
 
     unpacked = tmp_path / "unpacked"
     zipfile.ZipFile(out).extractall(unpacked)
@@ -173,6 +177,7 @@ def test_python_bundle(specs, tmp_path):
     result = check_stdio(clean, "uv", "run", "--directory", str(unpacked), "server/main.py")
     assert 'plot(backend=true, sync=2000, state={"n":3})' in result
     assert 'counter(backend=true, sync=2000, state={"count":2})' in result
+    assert 'bars(backend=true, sync=2000, state={"n":3})' in result
 
 
 @needs_node

@@ -11,6 +11,8 @@
  *     `<widget>_set_state`, served by the displayed view itself
  *   - Python server: `anymcpapp_get_state` / `anymcpapp_set_state` server tools (the view syncs)
  *   - npx server with a state store: the same server tools, without Python code running
+ *   - npx server with local state: `anymcpapp_set_state` (with the widget name), whose result view
+ *     hands the change to the displayed widget through the browser's localStorage
  *   - frontend-only without app tools: call the widget tool again with the full state
  */
 
@@ -66,10 +68,20 @@ export interface DescribeOptions {
   python?: boolean;
   /** The user's changes are mirrored into the model's context. */
   modelContext: boolean;
+  /** Frontend-only with browser-local state (npx `localState`): `SET_STATE_TOOL` takes the widget name. */
+  localState?: boolean;
+}
+
+/** How to change a frontend-only widget with browser-local state. */
+function localSetStateHow(widget: string, instance: string): string {
+  return (
+    `change it with \`${SET_STATE_TOOL}\`, passing widget "${widget}", instance "${instance}", and only the keys ` +
+    "to change; the change is applied in the user's browser to the displayed widget (and kept for when it is shown again)"
+  );
 }
 
 /** Appended to the widget tool's description. */
-export function toolDescriptionSuffix({ widget, schema, backend, python = backend, modelContext }: DescribeOptions): string {
+export function toolDescriptionSuffix({ widget, schema, backend, python = backend, modelContext, localState = false }: DescribeOptions): string {
   const app = appToolNames(widget);
   const after: string[] = [];
   if (modelContext) after.push("- The user's changes to this state are reported to you automatically.");
@@ -79,6 +91,13 @@ export function toolDescriptionSuffix({ widget, schema, backend, python = backen
         "instance id from this tool's result. " +
         (python ? "The widget's Python validators and observers run, and the displayed" : "The displayed") +
         " widget updates within a few seconds.",
+      `- If your client lists tools provided by the displayed widget (\`${app.get}\`, \`${app.set}\`), they act on it directly.`,
+    );
+  } else if (localState) {
+    after.push(
+      `- To change the displayed widget, call \`${SET_STATE_TOOL}\` with \`widget\` "${widget}", the instance id ` +
+        "from this tool's result, and `state` holding only the keys to change. The change is applied in the " +
+        "user's browser, to the displayed widget and to later displays of it.",
       `- If your client lists tools provided by the displayed widget (\`${app.get}\`, \`${app.set}\`), they act on it directly.`,
     );
   } else {
@@ -95,11 +114,13 @@ export function toolDescriptionSuffix({ widget, schema, backend, python = backen
 }
 
 /** Text content of the widget tool's result. */
-export function resultText(widget: string, instance: string, stateJson: string, backend: boolean): string {
+export function resultText(widget: string, instance: string, stateJson: string, backend: boolean, localState = false): string {
   const app = appToolNames(widget);
   const how = backend
     ? `Read or change its state with \`${GET_STATE_TOOL}\` / \`${SET_STATE_TOOL}\` (instance "${instance}")` +
       ` or, if listed, \`${app.get}\` / \`${app.set}\`.`
+    : localState
+    ? `To ${localSetStateHow(widget, instance)}.`
     : `To change its state, use \`${app.set}\` if your client lists it; otherwise call \`${widget}\` again with the full state.`;
   return `Displayed the "${widget}" widget to the user (instance "${instance}"). Current state: ${stateJson}. ${how}`;
 }

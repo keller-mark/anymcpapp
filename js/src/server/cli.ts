@@ -58,7 +58,9 @@ Options:
   --sync-interval <ms>   with --state: how often views poll (default 2000; 0: never)
   --local-state          keep each widget's state in the user's browser (localStorage, under
                          its instance id) so it survives a page reload; nothing is stored on
-                         the server. Cannot be combined with --state
+                         the server. The model changes displayed widgets with
+                         anymcpapp_set_state, applied in the browser. Cannot be combined
+                         with --state
   --allow-shared-state   UNSAFE except on a single-user machine. With --state --http,
                          anonymous HTTP callers (all of them: the CLI has no auth) share one
                          state scope: anyone who can reach the server and holds a widget's

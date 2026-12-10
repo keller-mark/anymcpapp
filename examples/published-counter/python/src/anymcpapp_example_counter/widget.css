@@ -1,0 +1,29 @@
+/* light-dark() follows the host's theme (the runtime sets color-scheme on the document). */
+.amx-counter {
+  --amx-accent: light-dark(#257de0, #338ced);
+  --amx-text: light-dark(#191919, #efefef);
+  --amx-text-2: light-dark(#666666, #9c9c9c);
+  --amx-border: light-dark(#d0d0d0, #444444);
+  color: var(--amx-text);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.amx-counter .amx-label { color: var(--amx-text-2); }
+.amx-counter .amx-row { display: flex; align-items: center; gap: 8px; }
+.amx-counter .amx-value { font-size: 28px; font-weight: 600; min-width: 3ch; text-align: center; font-variant-numeric: tabular-nums; }
+.amx-counter button {
+  font: inherit;
+  min-width: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--amx-border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.amx-counter button:disabled { opacity: 0.4; cursor: default; }
+.amx-counter .amx-bounds { color: var(--amx-text-2); font-size: 11px; }
+.amx-counter svg { display: block; }
+.amx-counter svg polyline { fill: none; stroke: var(--amx-accent); stroke-width: 1.5px; }
