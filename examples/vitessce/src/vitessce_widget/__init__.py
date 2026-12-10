@@ -170,7 +170,15 @@ class Vitessce(anywidget.AnyWidget):
 
     config = traitlets.Dict(
         SAMPLE_CONFIG,
-        help="Vitessce view config JSON (with version, datasets, coordinationSpace, layout, initStrategy)",
+        help=(
+            "Vitessce view config JSON (with version, datasets, coordinationSpace, layout, initStrategy). "
+            "The user's interactions in the view (pan, zoom, selections, ...) update this value, so it can "
+            "differ from the config you last set. Setting it replaces the whole config. Before changing it, "
+            "decide whether the user wants to edit the current view or replace it. To edit it (e.g. 'select "
+            "gene A', 'color by cell type B'), first read the current state and change only the relevant "
+            "parts, so the user's own changes are kept. Skip that read only when the user clearly wants "
+            "an entirely new config, e.g. a different dataset or layout from scratch."
+        ),
     ).tag(sync=True)
     height = traitlets.Int(600, help="Height of the view in pixels").tag(sync=True)
     theme = traitlets.Enum(
