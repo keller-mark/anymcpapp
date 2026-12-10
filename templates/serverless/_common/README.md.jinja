@@ -111,7 +111,7 @@ clients need no changes{% if state %} (widget state stored in{% if target == "cl
    - **Widgets**: edit or add files in `widgets/` (`<name>.widget.json` manifests; see the anymcpapp
      README). A new manifest becomes a new MCP tool.
    - **anymcpapp**: `npm install anymcpapp@latest` to upgrade the library.
-   - **Server options** (e.g. turning `--state`{% if target in push_targets %}, `--push`{% endif %} or `--proxy` on or off): run `scaffold.py` again into
+   - **Server options** (e.g. turning `--state`{% if target in push_targets %}, `--push`{% endif %} or `--proxy` on or off): run `npx anymcpapp scaffold` again into
      this directory with `--force` and the same `--name` (`{{ name }}`), so the same deployment is
      updated rather than a new one created. `--force` overwrites the generated files, including
      `src/app.js`, `package.json` and this README, so commit or back up your own edits first.

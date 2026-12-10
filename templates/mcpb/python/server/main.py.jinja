@@ -1,7 +1,7 @@
 """Entry point of the {{ name }} bundle: the anymcpapp Python server over stdio.
 
 Run by the host as `uv run --directory <bundle> server/main.py`; uv installs pyproject.toml's
-dependencies. anymcpapp itself is vendored next to this file.
+dependencies.{% if vendored %} anymcpapp itself is vendored next to this file.{% endif %}
 """
 
 import os
@@ -16,7 +16,7 @@ from anymcpapp.__main__ import main  # noqa: E402
 LOCAL = {{ local_specs | json }}
 OTHER = {{ other_specs | json }}
 
-# Server options the bundle was built with (mcpb/build.py --push / --sync-interval).
+# Server options the bundle was built with (anymcpapp mcpb --push / --sync-interval).
 OPTIONS = {{ serve_options | json }}
 
 main(["serve", "--stdio", "--name", {{ name | json }}, *OPTIONS, *[os.path.join(HERE, s) for s in LOCAL], *OTHER])

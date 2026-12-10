@@ -56,12 +56,11 @@
 // public https URL is allowed: narrow `allow` to the hosts your widgets need, since anyone who can
 // reach this endpoint can use the proxy.
 {%- endif %}
-{%- set imports = ["createAnyMcpApp"] %}
-{%- if state and target == "cloudflare" %}{% set imports = imports + ["durableObjectStore"] %}{% if push %}{% set imports = imports + ["durableObjectPushHub"] %}{% endif %}
-{%- elif state %}{% set imports = imports + ["memoryStore"] %}{% if push %}{% set imports = imports + ["memoryPushHub"] %}{% endif %}
+import { createAnyMcpApp
+{%- if state and target == "cloudflare" %}, durableObjectStore{% if push %}, durableObjectPushHub{% endif %}
+{%- elif state %}, memoryStore{% if push %}, memoryPushHub{% endif %}
 {%- endif %}
-{%- if proxy %}{% set imports = imports + ["FETCH_COMMAND", "fetchProxy"] %}{% endif %}
-import { {{ imports | join(", ") }} } from "anymcpapp";
+{%- if proxy %}, FETCH_COMMAND, fetchProxy{% endif %} } from "anymcpapp";
 {%- if state and target == "cloudflare" %}
 import { env } from "cloudflare:workers";
 {%- endif %}

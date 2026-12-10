@@ -14,14 +14,9 @@
 // Fetch proxy (built with --proxy): views can have this process fetch public https URLs their CSP
 // blocks (experimental.invoke("anymcpapp_fetch", ...)).
 {%- endif %}
-{%- set imports = ["createAnyMcpApp"] %}
-{%- if state %}{% set imports = imports + ["memoryStore"] %}{% endif %}
-{%- if proxy %}{% set imports = imports + ["FETCH_COMMAND", "fetchProxy"] %}{% endif %}
-{%- set node_imports = ["serveStdio"] %}
-{%- if push %}{% set node_imports = node_imports + ["nodePushHub", "servePush"] %}{% endif %}
-import { {{ imports | join(", ") }} } from {{ dist_index | json }};
+import { createAnyMcpApp{% if state %}, memoryStore{% endif %}{% if proxy %}, FETCH_COMMAND, fetchProxy{% endif %} } from {{ dist_index | json }};
 import runtimeJs from {{ dist_runtime | json }};
-import { {{ node_imports | join(", ") }} } from {{ dist_node | json }};
+import { serveStdio{% if push %}, nodePushHub, servePush{% endif %} } from {{ dist_node | json }};
 import { widgets } from "./widgets.generated.js";
 {%- if push %}
 
@@ -44,7 +39,7 @@ const { url: pushUrl } = await servePush(push, (request) => app.fetch(request));
 {%- if local_state %}
   localState: true,
 {%- endif %}
-{%- if sync_interval_ms is not none %}
+{%- if sync_interval_ms != none %}
   syncIntervalMs: {{ sync_interval_ms }},
 {%- endif %}
 {%- if proxy %}

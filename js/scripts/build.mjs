@@ -1,6 +1,7 @@
-// Builds everything in dist/ and copies the view runtime into the Python package.
+// Builds everything in dist/ and copies the view runtime and the scaffold / mcpb templates into the
+// Python package (packages/* are built by their own `build` scripts: pnpm -r run build).
 import { build } from "esbuild";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const common = { bundle: true, format: "esm", target: "es2022", logLevel: "info" };
 
@@ -11,6 +12,9 @@ writeFileSync("dist/runtime-source.js", `export default ${JSON.stringify(runtime
 writeFileSync("dist/runtime-source.d.ts", "declare const runtimeJs: string;\nexport default runtimeJs;\n");
 mkdirSync("../python/src/anymcpapp/static", { recursive: true });
 copyFileSync("dist/anymcpapp.js", "../python/src/anymcpapp/static/anymcpapp.js");
+// The Jinja templates of `anymcpapp scaffold` / `anymcpapp mcpb`, for the wheel (a checkout reads ../templates).
+rmSync("../python/src/anymcpapp/_templates", { recursive: true, force: true });
+cpSync("../templates", "../python/src/anymcpapp/_templates", { recursive: true });
 
 // 2. Server library (platform-neutral) and Node helpers; dependencies stay external.
 await build({ ...common, entryPoints: ["src/server/index.ts"], outfile: "dist/index.js", platform: "neutral", packages: "external" });

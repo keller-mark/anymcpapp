@@ -1,29 +1,31 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = ["jinja2>=3.1"]
-# ///
-"""Build a double-clickable MCP Bundle (.mcpb) for Claude Desktop from anymcpapp widgets.
+"""``anymcpapp mcpb``: build a double-clickable MCP Bundle (.mcpb) for Claude Desktop from widgets.
 
-    uv run mcpb/build.py node   <widget...> [--state | --push | --local-state] [--proxy] [--out FILE] [options]
-    uv run mcpb/build.py python <widget...> [--push] [--with PKG ...] [--out FILE] [options]
+    uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb node   <widget...> [--state | --push | --local-state] [--proxy] [--out FILE] [options]
+    uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb python <widget...> [--push] [--with PKG ...] [--out FILE] [options]
+
+Ported to TypeScript as the npm package ``@anymcpapp/mcpb`` (``npx anymcpapp mcpb``): keep the two
+in sync (both render the same templates; js/packages/mcpb/test checks they agree).
 
 ``node`` is the stdio · npx scenario: the frontend-only server, bundled with esbuild into one
 file (``server/index.mjs``). Claude Desktop runs it with its built-in Node.js, so users need
 nothing installed. Widgets: ``*.widget.json`` manifests or indexes (path or URL), directories of
 manifests, AFM ``.js`` files, ESM URLs, ``npm:`` specifiers. Local sources are inlined. Stateless
 by default, like ``npx anymcpapp``; ``--state``, ``--push``, ``--local-state``, ``--sync-interval``
-and ``--proxy`` mean what they mean there (and in ``serverless/scaffold.py``).
+and ``--proxy`` mean what they mean there (and in ``anymcpapp scaffold``). Building one needs
+Node.js: from a checkout of the anymcpapp repository it uses the JS build there (``cd js && pnpm
+install && pnpm run build``), otherwise it installs the npm ``anymcpapp`` release matching this one
+(or ``--anymcpapp SPEC``) and esbuild into a temporary directory with npm.
 
 ``python`` is the stdio · Python scenario: the Python server (validators, observers, commands,
 ``anymcpapp_set_state``) as an MCPB ``uv`` server (manifest 0.4, experimental in MCPB). The host
-installs the dependencies from the bundle's ``pyproject.toml`` with uv. anymcpapp itself is
-vendored into the bundle. Widgets: the same specs, plus ``script.py:Class`` (the script is copied
-in; add modules it imports with ``--include``) and ``package.module:Class`` (add the package with
-``--with``). State is always kept server-side (in the Python process); ``--push`` and
-``--sync-interval`` choose how views learn about the model's changes.
+installs the dependencies from the bundle's ``pyproject.toml`` with uv. This anymcpapp package is
+vendored into the bundle, unless ``--anymcpapp REQUIREMENT`` names one for the host to install
+instead. Widgets: the same specs, plus ``script.py:Class`` (the script is copied in; add modules
+it imports with ``--include``) and ``package.module:Class`` (add the package with ``--with``).
+State is always kept server-side (in the Python process); ``--push`` and ``--sync-interval``
+choose how views learn about the model's changes.
 
-Run from a clone of this repository after building the JS package (``cd js && pnpm install &&
-pnpm run build``). Code files come from the Jinja templates in ``templates/<kind>/``.
+Code files come from the Jinja templates in ``templates/mcpb/<kind>/``.
 """
 
 from __future__ import annotations
@@ -35,21 +37,17 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
-import jinja2
+from . import _templates
+from ._scaffold import load_widgets, slug, widget_files
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-TEMPLATES = HERE / "templates"
-JS = ROOT / "js"
-PY_PKG = ROOT / "python" / "src" / "anymcpapp"
-
-sys.path.insert(0, str(ROOT / "serverless"))
-from scaffold import load_widgets, slug, widget_files  # noqa: E402
+PY_PKG = _templates.PKG
+#: esbuild for node bundles built outside a checkout (keep in step with js/packages/mcpb).
+ESBUILD_SPEC = "^0.28.2"
 
 CLASS_REF = re.compile(r"[^:]+\.py:[\w.]+|[\w.]+:[\w.]+")
 
@@ -77,15 +75,50 @@ def default_author() -> str:
 
 
 def render(kind: str, context: dict[str, Any]) -> dict[str, str]:
-    env = jinja2.Environment(
-        loader=jinja2.FileSystemLoader(TEMPLATES), keep_trailing_newline=True, undefined=jinja2.StrictUndefined
-    )
-    env.filters["json"] = json.dumps
-    out = {}
-    for path in sorted((TEMPLATES / kind).rglob("*.jinja")):
-        rel = path.relative_to(TEMPLATES / kind).as_posix().removesuffix(".jinja")
-        out[rel] = env.get_template(path.relative_to(TEMPLATES).as_posix()).render(context)
-    return out
+    return _templates.render("mcpb", [kind], context, "mcpb")
+
+
+def core_dependencies() -> list[str]:
+    """This package's own (non-extra) requirements: what a vendored copy needs installed."""
+    from importlib.metadata import PackageNotFoundError, requires
+
+    try:
+        reqs = requires("anymcpapp") or []
+    except PackageNotFoundError:
+        reqs = []
+    return [r for r in reqs if ";" not in r or "extra" not in r.split(";", 1)[1]]
+
+
+@contextmanager
+def js_package(spec: str | None) -> Iterator[tuple[Path, list[str]]]:
+    """The npm anymcpapp package's ``dist/`` and an esbuild command, for node bundles.
+
+    A checkout's own JS build unless ``spec`` is given; otherwise ``anymcpapp@<spec>`` (default:
+    this release) and esbuild installed with npm into a temporary directory.
+    """
+    js = _templates.CHECKOUT / "js" if _templates.CHECKOUT else None
+    if spec is None and js is not None and (js / "package.json").is_file():
+        dist = js / "dist"
+        esbuild = js / "node_modules" / ".bin" / "esbuild"
+        for f in (dist / "index.js", dist / "node.js", dist / "runtime-source.js", esbuild):
+            if not f.exists():
+                raise ValueError(f"{f} not found: build the JS package first (cd js && pnpm install && pnpm run build)")
+        yield dist, [str(esbuild)]
+        return
+    npm = shutil.which("npm")
+    if npm is None:
+        raise ValueError("node bundles need Node.js and npm (to bundle the server with esbuild): install Node.js >= 20")
+    with tempfile.TemporaryDirectory(prefix="anymcpapp-mcpb-") as tmp:
+        root = Path(tmp)
+        deps = {"anymcpapp": spec or _templates.version(), "esbuild": ESBUILD_SPEC}
+        (root / "package.json").write_text(json.dumps({"private": True, "dependencies": deps}))
+        print(f"installing anymcpapp@{deps['anymcpapp']} and esbuild with npm...", file=sys.stderr)
+        subprocess.run([npm, "install", "--no-audit", "--no-fund", "--loglevel=error"], cwd=root, check=True,
+                       stdout=sys.stderr)
+        esbuild = shutil.which("esbuild", path=str(root / "node_modules" / ".bin"))
+        if esbuild is None:
+            raise ValueError("npm did not install esbuild")
+        yield root / "node_modules" / "anymcpapp" / "dist", [esbuild]
 
 
 def write(stage: Path, files: dict[str, str]) -> None:
@@ -136,7 +169,7 @@ def tool_entries(widgets: list[dict[str, Any]]) -> list[dict[str, str]]:
 
 
 def state_options(kind: str, args: argparse.Namespace) -> dict[str, Any]:
-    """The state / sync / proxy options of a bundle, validated like ``npx anymcpapp`` and ``scaffold.py``."""
+    """The state / sync / proxy options of a bundle, validated like ``npx anymcpapp`` and ``anymcpapp scaffold``."""
     state = getattr(args, "state", False)
     push = getattr(args, "push", False)
     local_state = getattr(args, "local_state", False)
@@ -174,13 +207,8 @@ def build_node(specs: list[str], stage: Path, name: str, args: argparse.Namespac
             f"{classes[0]} is a Python class: export it first (uvx anymcpapp export {classes[0]} --out widgets) "
             "and bundle the widgets/ directory, or build a python bundle"
         )
-    dist = JS / "dist"
-    esbuild = JS / "node_modules" / ".bin" / "esbuild"
-    for f in (dist / "index.js", dist / "node.js", dist / "runtime-source.js", esbuild):
-        if not f.exists():
-            raise ValueError(f"{f} not found: build the JS package first (cd js && pnpm install && pnpm run build)")
     widgets = load_widgets(specs)
-    with tempfile.TemporaryDirectory() as tmp:
+    with js_package(getattr(args, "anymcpapp", None)) as (dist, esbuild), tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp)
         write(src, render("node", {
             **options,
@@ -191,7 +219,7 @@ def build_node(specs: list[str], stage: Path, name: str, args: argparse.Namespac
             "dist_node": (dist / "node.js").as_posix(),
         }))
         subprocess.run(
-            [str(esbuild), str(src / "server" / "entry.mjs"), "--bundle", "--platform=node", "--format=esm",
+            [*esbuild, str(src / "server" / "entry.mjs"), "--bundle", "--platform=node", "--format=esm",
              "--target=node20", "--log-level=warning", f"--outfile={stage / 'server' / 'index.mjs'}",
              # Some dependencies call require(); give the ESM output one.
              "--banner:js=import { createRequire as __anymcpappRequire } from 'node:module'; const require = __anymcpappRequire(import.meta.url);"],
@@ -201,11 +229,16 @@ def build_node(specs: list[str], stage: Path, name: str, args: argparse.Namespac
 
 
 def build_python(specs: list[str], stage: Path, name: str, args: argparse.Namespace) -> dict[str, Any]:
-    if not (PY_PKG / "static" / "anymcpapp.js").is_file():
-        raise ValueError("python/src/anymcpapp/static/anymcpapp.js not found: build the JS package first (cd js && pnpm run build)")
     options = state_options("python", args)
     server = stage / "server"
-    shutil.copytree(PY_PKG, server / "anymcpapp", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    requirement = getattr(args, "anymcpapp", None)
+    if requirement is None:  # vendor this package
+        if not (PY_PKG / "static" / "anymcpapp.js").is_file():
+            raise ValueError(f"{PY_PKG / 'static' / 'anymcpapp.js'} not found: build the JS package first (cd js && pnpm run build)")
+        shutil.copytree(PY_PKG, server / "anymcpapp", ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "_templates"))
+        anymcpapp_deps = core_dependencies()
+    else:
+        anymcpapp_deps = [requirement]
 
     local: list[str] = []
     other: list[str] = []
@@ -248,11 +281,11 @@ def build_python(specs: list[str], stage: Path, name: str, args: argparse.Namesp
             "or bundle the code with --include.",
             file=sys.stderr,
         )
-    deps = tomllib.loads((ROOT / "python" / "pyproject.toml").read_text())["project"]["dependencies"]
     write(stage, render("python", {
         "name": name,
         "version": args.version,
-        "dependencies": [*deps, *args.with_],
+        "vendored": requirement is None,
+        "dependencies": [*anymcpapp_deps, *args.with_],
         "local_specs": local,
         "other_specs": other,
         "serve_options": [
@@ -282,7 +315,7 @@ def build(kind: str, specs: list[str], args: argparse.Namespace) -> Path:
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="build.py", description="Build a double-clickable .mcpb bundle of anymcpapp widgets.")
+    p = argparse.ArgumentParser(prog="anymcpapp mcpb", description="Build a double-clickable .mcpb bundle of anymcpapp widgets.")
     p.add_argument("kind", choices=["node", "python"], help="node: frontend-only (npx); python: the Python server")
     p.add_argument("widgets", nargs="+", help="manifests, directories, .js files, URLs, npm: specs; python also takes script.py:Class / module:Class")
     p.add_argument("--out", help="output file (default <name>.mcpb)")
@@ -311,15 +344,16 @@ def main(argv: list[str] | None = None) -> None:
                    help="python: extra dependency (repeatable), e.g. numpy or your widget package")
     p.add_argument("--include", action="append", default=[], metavar="PATH",
                    help="python: extra file or directory to put next to bundled scripts (modules they import)")
+    p.add_argument("--anymcpapp", metavar="SPEC",
+                   help="node: npm version spec of the anymcpapp to bundle (default: this checkout's JS build, or "
+                        "the release matching this one). python: a requirement the host installs (e.g. "
+                        "anymcpapp==0.2.0) instead of vendoring this anymcpapp into the bundle")
     args = p.parse_args(argv)
     if (args.with_ or args.include) and args.kind != "python":
         p.error("--with and --include only apply to python bundles")
     try:
         out = build(args.kind, args.widgets, args)
-    except (ValueError, subprocess.CalledProcessError) as e:
+    except (ValueError, OSError, subprocess.CalledProcessError) as e:
         sys.exit(f"error: {e}")
     print(f"Wrote {out}\nDouble-click it (or drag it into Claude Desktop → Settings → Extensions) to install.")
 
-
-if __name__ == "__main__":
-    main()

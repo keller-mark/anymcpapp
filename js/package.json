@@ -4,6 +4,7 @@
   "description": "Serve anywidget front-end modules (AFM) as MCP Apps",
   "scripts": {
     "build": "node scripts/build.mjs && tsc -p tsconfig.build.json",
+    "build:all": "pnpm run build && pnpm -r run build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "pnpm run build"
@@ -11,6 +12,8 @@
   "license": "MIT",
   "packageManager": "pnpm@10.32.1",
   "devDependencies": {
+    "@anymcpapp/mcpb": "workspace:*",
+    "@anymcpapp/scaffold": "workspace:*",
     "@anywidget/types": "^0.4.0",
     "@modelcontextprotocol/client": "^2.5.0",
     "@modelcontextprotocol/ext-apps": "^2.0.4",

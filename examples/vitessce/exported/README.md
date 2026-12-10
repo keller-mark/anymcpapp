@@ -25,7 +25,7 @@ read through the server's fetch proxy, which is opt-in:
 
 ```sh
 npx -y anymcpapp-example-vitessce --proxy
-uv run serverless/scaffold.py cloudflare npm:anymcpapp-example-vitessce/vitessce.widget.json --proxy   # from an anymcpapp checkout
+npx anymcpapp scaffold cloudflare npm:anymcpapp-example-vitessce/vitessce.widget.json --proxy
 ```
 
 See the [Python package's README](https://pypi.org/project/anymcpapp-example-vitessce/) for details.

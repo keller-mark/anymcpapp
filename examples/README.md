@@ -68,7 +68,7 @@ its published name, so they install on any machine (see
 [Portable `.mcpb` bundles](../USAGE.md#portable-mcpb-bundles)):
 
 ```sh
-(cd js && pnpm install && pnpm run build)   # mcpb/build.py needs the JS build
+(cd js && pnpm install && pnpm run build)   # anymcpapp mcpb (from this checkout) bundles js/dist
 uv run examples/release.py mcpb bar-chart
 # -> examples/dist/anymcpapp-example-bar-chart-node.mcpb    (frontend-only server, bundled)
 # -> examples/dist/anymcpapp-example-bar-chart-python.mcpb  (Python server, installed by uv)
@@ -77,8 +77,8 @@ uv run examples/release.py mcpb bar-chart
 These run the equivalent of:
 
 ```sh
-uv run mcpb/build.py node npm:anymcpapp-example-bar-chart@0.1.0/bar_chart.widget.json
-uv run mcpb/build.py python anymcpapp_example_bar_chart:BarChart --with anymcpapp-example-bar-chart==0.1.0
+npx anymcpapp mcpb node npm:anymcpapp-example-bar-chart@0.1.0/bar_chart.widget.json
+uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb python anymcpapp_example_bar_chart:BarChart --with anymcpapp-example-bar-chart==0.1.0
 ```
 
 - **node**: the manifest, ESM and CSS are fetched from jsDelivr when a widget is shown, and D3 /
@@ -88,4 +88,4 @@ uv run mcpb/build.py python anymcpapp_example_bar_chart:BarChart --with anymcpap
 
 `--local` builds from this checkout instead, before anything is published: the node bundle
 inlines the exported files (portable), and the python bundle depends on the local
-`examples/<example>/python` path (works only on this machine; `build.py` warns about it).
+`examples/<example>/python` path (works only on this machine; `anymcpapp mcpb` warns about it).

@@ -3,6 +3,7 @@
  *
  * Serves AFM (anywidget front-end module) widgets as MCP Apps.
  */
+import { spawn } from "node:child_process";
 import { parseArgs } from "node:util";
 import { createAnyMcpApp, VERSION, type AnyMcpApp } from "./server.ts";
 import { memoryStore } from "./state.ts";
@@ -14,6 +15,8 @@ import { exportStatic } from "./static.ts";
 const USAGE = `Usage: anymcpapp [options] <widget...>
        anymcpapp static [--out <dir>] [--base-url <url>] <widget...>
        anymcpapp bundle [--out <file>] <widget...>
+       anymcpapp scaffold <target> <widget...> [options]   (see anymcpapp scaffold --help)
+       anymcpapp mcpb {node,python} <widget...> [options]  (see anymcpapp mcpb --help)
 
 Serve anywidget front-end modules (AFM) as MCP Apps. Stateless by default: widget state
 lives in the view, and to change a displayed widget the model calls the widget tool again,
@@ -34,6 +37,10 @@ Commands:
   static                 write the widgets as static files (+ widgets.json index, index.html)
                          for GitHub Pages / S3; users run: npx -y anymcpapp <url>/widgets.json
   bundle                 write the widgets (sources inlined) as a JS module for createAnyMcpApp
+  scaffold               generate a deployable serverless project (cloudflare, aws, vercel,
+                         netlify, deno, gcp); runs the @anymcpapp/scaffold package
+  mcpb                   build a double-clickable Claude Desktop bundle (.mcpb); runs the
+                         @anymcpapp/mcpb package
 
 Options:
   --http                 serve Streamable HTTP at /mcp instead of stdio
@@ -75,10 +82,42 @@ Examples:
   npx anymcpapp https://you.github.io/repo/widgets.json  # serve published widgets (stdio)
 `;
 
+/** Commands that live in packages of their own, to keep this one (the server) lean. */
+const TOOLS: Record<string, string> = { scaffold: "@anymcpapp/scaffold", mcpb: "@anymcpapp/mcpb" };
+
+/**
+ * Run `pkg`'s `main(argv)`: installed next to anymcpapp if it is, otherwise the release matching
+ * this one, with npx (as `npx anymcpapp scaffold ...` has no way to install it).
+ */
+async function runTool(pkg: string, argv: string[]): Promise<number> {
+  let mod: { main(argv: string[]): Promise<number> } | undefined;
+  try {
+    const specifier = pkg; // a variable: resolved at run time, not by the bundler or tsc
+    mod = await import(specifier);
+  } catch (e) {
+    const code = (e as { code?: string }).code;
+    if (code !== "ERR_MODULE_NOT_FOUND" || !String((e as Error).message).includes(pkg)) throw e;
+  }
+  if (mod) return mod.main(argv);
+  const spec = `${pkg}@${VERSION}`;
+  console.error(`[anymcpapp] running ${spec} (npx --yes ${spec})`);
+  const win = process.platform === "win32";
+  const child = spawn(win ? "npx.cmd" : "npx", ["--yes", spec, ...argv], { stdio: "inherit", shell: win });
+  return new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("exit", (code, signal) => resolve(code ?? (signal ? 1 : 0)));
+  });
+}
+
 async function main() {
   const major = Number(process.versions.node.split(".")[0]);
   if (major < 20) {
     throw new Error(`Node.js >= 20 is required (found ${process.versions.node}).`);
+  }
+  const [first, ...toolArgs] = process.argv.slice(2);
+  if (first && Object.hasOwn(TOOLS, first)) {
+    process.exitCode = await runTool(TOOLS[first], toolArgs);
+    return;
   }
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -108,11 +147,6 @@ async function main() {
   }
 
   const [command, ...rest] = positionals;
-  if (command === "scaffold") {
-    throw new Error(
-      "scaffold moved to a script in the anymcpapp repository: uv run serverless/scaffold.py <target> <widget...> (see README)",
-    );
-  }
   if (command === "static") {
     if (!rest.length) throw new Error("static: give at least one widget");
     const result = await exportStatic({ specs: rest, out: values.out, name: values.name, baseUrl: values["base-url"], force: values.force });

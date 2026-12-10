@@ -1,4 +1,4 @@
-"""uv run -p 3.12 --with jinja2 --with pytest pytest mcpb
+"""anymcpapp mcpb
 
 Builds .mcpb bundles of both kinds and runs the bundled servers over stdio the way Claude Desktop
 would (`node server/index.mjs`, `uv run --directory <bundle> server/main.py`). Needs the JS build
@@ -10,16 +10,14 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import zipfile
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent))
-import build as b  # noqa: E402
+from anymcpapp import _mcpb as b
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 NODE = os.environ.get("NODE", "node")
 CHECK = ROOT / "js" / "scripts" / "check-stdio.mjs"
 
@@ -48,7 +46,7 @@ needs_node = pytest.mark.skipif(not node_ok(), reason="needs Node >= 20 (set $NO
 
 def args(**kw):
     ns = b.argparse.Namespace(out=None, name=None, display_name=None, description=None, author="Test Author",
-                              version="1.2.3", icon=None, with_=[], include=[])
+                              version="1.2.3", icon=None, with_=[], include=[], anymcpapp=None)
     for k, v in kw.items():
         setattr(ns, k, v)
     return ns

@@ -2,6 +2,8 @@
 
     anymcpapp [serve] WIDGET [...] [--stdio] [--push] [--sync-interval MS] [--host H] [--port P] [--public-url URL]
     anymcpapp export module:WidgetClass [...] [--out DIR]
+    anymcpapp scaffold TARGET WIDGET [...] [--out DIR] [--state | --push | --local-state] [--proxy] ...
+    anymcpapp mcpb {node,python} WIDGET [...] [--out FILE] ...
 
 WIDGET is an anywidget class (``module:Class`` or ``path/to/script.py:Class``), or any spec
 ``npx anymcpapp`` accepts: a ``*.widget.json`` manifest or index (path or URL), a directory of
@@ -11,6 +13,11 @@ manifests, an AFM ``.js`` file, an ESM URL, or ``npm:pkg@version/file.js``.
 change state with ``anymcpapp_set_state``). Views poll it for the model's changes, or with
 ``--push`` hold a WebSocket that the server rings. ``export`` writes files for the frontend-only
 server: ``npx anymcpapp DIR/<name>.widget.json``.
+
+``scaffold`` generates a deployable serverless project (Cloudflare, AWS, Vercel, Netlify, Deno,
+Google Cloud) and ``mcpb`` builds a double-clickable Claude Desktop bundle. They need the
+``scaffold`` / ``mcpb`` extras: ``uvx --from 'anymcpapp[scaffold]' anymcpapp scaffold ...``. The
+npm package runs the same commands: ``npx anymcpapp scaffold ...``.
 """
 
 from __future__ import annotations
@@ -123,10 +130,27 @@ def _export(argv: list[str]) -> None:
     print(f"\nrun: npx anymcpapp {' '.join(manifests)}", file=sys.stderr)
 
 
+def _tool(command: str, argv: list[str]) -> None:
+    """``scaffold`` and ``mcpb``: their modules need the optional jinja2 dependency."""
+    import importlib.util
+
+    if importlib.util.find_spec("jinja2") is None:
+        from ._templates import MissingExtra
+
+        raise SystemExit(f"error: {MissingExtra(command, command)}")
+    if command == "scaffold":
+        from ._scaffold import main as run
+    else:
+        from ._mcpb import main as run
+    run(argv)
+
+
 def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "export":
         _export(argv[1:])
+    elif argv and argv[0] in ("scaffold", "mcpb"):
+        _tool(argv[0], argv[1:])
     elif argv and argv[0] == "serve":
         _serve(argv[1:])
     else:

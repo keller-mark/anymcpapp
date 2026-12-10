@@ -76,29 +76,31 @@ claude mcp add my-widgets -- npx -y anymcpapp /abs/path/to/anymcpapp/examples/co
 **One-click install (`.mcpb`).** Package the widgets as an [MCP Bundle](https://github.com/anthropics/mcpb)
 that users double-click (or drag into Claude Desktop → Settings → Extensions). No config editing,
 and nothing to install: the frontend-only server is bundled into one file, and Claude Desktop runs it
-with its built-in Node.js. From a clone of this repository, after building `js/`:
+with its built-in Node.js. `npx anymcpapp mcpb` runs the
+[`@anymcpapp/mcpb`](js/packages/mcpb) package; the Python package has the same command
+(`uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb ...`, which needs Node.js and npm for `node` bundles):
 
 ```sh
-uv run mcpb/build.py node examples/counter/exported/clicker.js             # ESM string, saved as a file
-uv run mcpb/build.py node https://cdn.jsdelivr.net/npm/anymcpapp-example-bar-chart@0.1.0/bar_chart.js   # hosted ESM
+npx anymcpapp mcpb node examples/counter/exported/clicker.js             # ESM string, saved as a file
+npx anymcpapp mcpb node https://cdn.jsdelivr.net/npm/anymcpapp-example-bar-chart@0.1.0/bar_chart.js   # hosted ESM
 uvx anymcpapp export examples/counter/demo_widgets.py:Counter --out widgets   # Python class (behaviour dropped)
-uv run mcpb/build.py node ./widgets
-uv run mcpb/build.py node examples/counter/exported/clicker.widget.json     # manifest
+npx anymcpapp mcpb node ./widgets
+npx anymcpapp mcpb node examples/counter/exported/clicker.widget.json     # manifest
 ```
 
 This writes `anymcpapp-<widget>.mcpb`. Options: `--out FILE`, `--name`, `--display-name`,
 `--description`, `--author`, `--version`, `--icon icon.png`. Local sources are inlined; URLs stay URLs. To share the file with
 other people, see [Portable `.mcpb` bundles](#portable-mcpb-bundles).
 
-**State, sync and proxy options.** `npx anymcpapp` and `mcpb/build.py node` take the same opt-ins
-as `serverless/scaffold.py` (see [State and sync options](#state-and-sync-options)):
+**State, sync and proxy options.** `npx anymcpapp` and `anymcpapp mcpb node` take the same opt-ins
+as `anymcpapp scaffold` (see [State and sync options](#state-and-sync-options)):
 
 ```sh
 npx -y anymcpapp --local-state examples/counter/exported/clicker.widget.json   # browser-local state
 npx -y anymcpapp --state examples/counter/exported/clicker.widget.json         # server-side state, views poll
 npx -y anymcpapp --push examples/counter/exported/clicker.widget.json          # server-side state, WebSocket push
-uv run mcpb/build.py node examples/counter/exported/clicker.widget.json --local-state --out counter-local.mcpb
-uv run mcpb/build.py node examples/counter/exported/clicker.widget.json --push --proxy
+npx anymcpapp mcpb node examples/counter/exported/clicker.widget.json --local-state --out counter-local.mcpb
+npx anymcpapp mcpb node examples/counter/exported/clicker.widget.json --push --proxy
 ```
 
 Over stdio, `--push` opens a second listener, for push sockets only, on 127.0.0.1 at a free port.
@@ -158,14 +160,16 @@ uvx anymcpapp --stdio --push examples/counter/demo_widgets.py:Counter
 
 **One-click install (`.mcpb`).** The Python server as an [MCP Bundle](https://github.com/anthropics/mcpb)
 of type `uv`. Claude Desktop installs Python and the bundle's dependencies with uv, so users
-don't. anymcpapp is vendored into the bundle. From a clone of this repository, after building `js/`:
+don't. With `uvx anymcpapp mcpb`, the anymcpapp it runs is vendored into the bundle; with
+`npx anymcpapp mcpb python`, the bundle depends on the matching anymcpapp release on PyPI instead.
+`--anymcpapp REQUIREMENT` picks another (e.g. `anymcpapp==0.2.0` or a `git+https://` URL):
 
 ```sh
-uv run mcpb/build.py python examples/counter/exported/clicker.js
-uv run mcpb/build.py python https://cdn.jsdelivr.net/npm/anymcpapp-example-bar-chart@0.1.0/bar_chart.js
-uv run mcpb/build.py python examples/counter/demo_widgets.py:Counter
-uv run mcpb/build.py python anymcpapp_example_bar_chart:BarChart --with anymcpapp-example-bar-chart==0.1.0
-uv run mcpb/build.py python examples/counter/exported/clicker.widget.json
+uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb python examples/counter/exported/clicker.js
+uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb python https://cdn.jsdelivr.net/npm/anymcpapp-example-bar-chart@0.1.0/bar_chart.js
+uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb python examples/counter/demo_widgets.py:Counter
+uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb python anymcpapp_example_bar_chart:BarChart --with anymcpapp-example-bar-chart==0.1.0
+uvx --from 'anymcpapp[mcpb]' anymcpapp mcpb python examples/counter/exported/clicker.widget.json
 ```
 
 - `--with PKG` adds a dependency (repeatable), such as a package your widget imports or the package
@@ -186,35 +190,36 @@ uv run mcpb/build.py python examples/counter/exported/clicker.widget.json
 **From an [ESM string](#an-esm-string)** (saved as a file):
 
 ```sh
-uv run serverless/scaffold.py <target> examples/counter/exported/clicker.js
+npx anymcpapp scaffold <target> examples/counter/exported/clicker.js
 ```
 
 **From a [URL to hosted ESM](#a-url-to-hosted-esm):**
 
 ```sh
-uv run serverless/scaffold.py <target> https://cdn.jsdelivr.net/npm/anymcpapp-example-bar-chart@0.1.0/bar_chart.js
+npx anymcpapp scaffold <target> https://cdn.jsdelivr.net/npm/anymcpapp-example-bar-chart@0.1.0/bar_chart.js
 ```
 
 **From a [Python script with a widget class](#a-python-script-with-a-widget-class):**
 
 ```sh
 uvx anymcpapp export examples/counter/demo_widgets.py:Counter --out widgets   # Python behaviour is dropped (it warns)
-uv run serverless/scaffold.py <target> ./widgets
+npx anymcpapp scaffold <target> ./widgets
 ```
 
 **From an [anymcpapp manifest](#an-anymcpapp-manifest):**
 
 ```sh
-uv run serverless/scaffold.py <target> examples/counter/exported/clicker.widget.json
+npx anymcpapp scaffold <target> examples/counter/exported/clicker.widget.json
 ```
 
-**Deploying.** A public HTTPS endpoint on a free tier, with nothing for you to maintain. `serverless/scaffold.py`
+**Deploying.** A public HTTPS endpoint on a free tier, with nothing for you to maintain. `anymcpapp scaffold`
 writes a project with the platform's own config / IaC, so deploying takes one login and one
-command. It is a small [uv](https://docs.astral.sh/uv/) script (run it from a clone of this
-repository) that renders the Jinja templates in [`serverless/templates/`](serverless/templates):
+command. `npx anymcpapp scaffold` runs the [`@anymcpapp/scaffold`](js/packages/scaffold) package,
+and the Python package has the same command (`uvx --from 'anymcpapp[scaffold]' anymcpapp scaffold
+...`). Both render the Jinja templates in [`templates/serverless/`](templates/serverless):
 
 ```sh
-uv run serverless/scaffold.py cloudflare examples/counter/exported/clicker.widget.json   # or: aws, vercel, netlify, deno, gcp
+npx anymcpapp scaffold cloudflare examples/counter/exported/clicker.widget.json   # or: aws, vercel, netlify, deno, gcp
 cd anymcpapp-cloudflare && npm install && npm run widgets
 npx wrangler login && npm run deploy                            # → https://anymcpapp-clicker.<you>.workers.dev/mcp
 ```
@@ -224,7 +229,7 @@ Options: `--out DIR` (default `anymcpapp-<target>`), `--name NAME` (default
 the opt-ins below: `--state` (server-side state), `--push` (state plus WebSocket push;
 `cloudflare` and `deno` only) and `--proxy` (the [fetch proxy](#server-commands-and-the-fetch-proxy)).
 To change what gets generated, or to add a platform, edit or add a directory of `*.jinja` files
-under `serverless/templates/`. Each file renders to the same path minus `.jinja`, and
+under `templates/serverless/`. Each file renders to the same path minus `.jinja`, and
 `_common/` holds the files every target shares.
 
 Then add the printed URL as a custom connector (Claude: Settings → Connectors → Add custom connector).
@@ -260,7 +265,7 @@ budget alert on AWS and GCP.
 [Changing a displayed widget](#changing-a-displayed-widget)):
 
 ```sh
-uv run serverless/scaffold.py cloudflare examples/counter/exported/clicker.widget.json --state
+npx anymcpapp scaffold cloudflare examples/counter/exported/clicker.widget.json --state
 ```
 
 - On `cloudflare`, state lives in SQLite-backed Durable Objects (on Workers Free):
@@ -295,7 +300,7 @@ model about it in its context. Snapshots unused for 30 days are deleted.
 
 ```sh
 npx anymcpapp --http --local-state examples/counter/exported/clicker.widget.json
-uv run serverless/scaffold.py cloudflare examples/counter/exported/clicker.widget.json --local-state
+npx anymcpapp scaffold cloudflare examples/counter/exported/clicker.widget.json --local-state
 ```
 
 Limits: whether the state survives a reload depends on the host, because `localStorage` belongs
@@ -323,12 +328,12 @@ lands in its own scope:
 in one shared scope, where anyone who can reach the endpoint and holds a widget's instance id can
 read and change it, so one user's widget state can leak into another user's chat. Use it only for
 local development or an endpoint only you can reach. It needs `state`, logs a warning when the app
-is created, and `serverless/scaffold.py` prints a warning and writes one into the generated
+is created, and `anymcpapp scaffold` prints a warning and writes one into the generated
 `src/app.js` and `README.md`:
 
 ```sh
 npx anymcpapp --http --state --allow-shared-state examples/counter/exported/clicker.widget.json   # local, single user
-uv run serverless/scaffold.py cloudflare examples/counter/exported/clicker.widget.json --push --allow-shared-state   # testing only
+npx anymcpapp scaffold cloudflare examples/counter/exported/clicker.widget.json --push --allow-shared-state   # testing only
 ```
 
 Over stdio the flag is not needed (each connection has its own scope). Without it, `npx anymcpapp
@@ -346,7 +351,7 @@ takes about two, and so does each poll. KV Free allows only 1,000 writes/day.
 next to `state` yourself:
 
 ```sh
-uv run serverless/scaffold.py cloudflare examples/counter/exported/clicker.widget.json --push
+npx anymcpapp scaffold cloudflare examples/counter/exported/clicker.widget.json --push
 ```
 
 Each displayed view then holds a socket open and makes
@@ -387,7 +392,7 @@ holds a hash of the instance's scoped key, not the instance id.
   notifications with `broadcastChannel`). Or implement `PushHub` (`accept(request, channel)`,
   `notify(channel)`) on your platform's pub/sub.
 - Not available on Vercel, Netlify, AWS Lambda Function URLs or Cloud Run functions: their
-  functions can't hold WebSockets, so `scaffold.py` refuses `--push` there. Use `--state`; views
+  functions can't hold WebSockets, so `anymcpapp scaffold` refuses `--push` there. Use `--state`; views
   there keep polling.
 
 Views connect to `<base>/anymcpapp/push/<channel>`, where `<base>` is `publicUrl` or else the URL
@@ -509,7 +514,7 @@ Things to decide:
 ### Portable `.mcpb` bundles
 
 **Yes, a `.mcpb` is portable.** One file works for any user, on macOS, Windows and Linux, as long as
-everything it needs is either inside the bundle or published online. `mcpb/build.py` copies local
+everything it needs is either inside the bundle or published online. `anymcpapp mcpb` copies local
 files in and writes no paths from your machine into it: the manifest uses `${__dirname}`, and the
 servers find their files relative to themselves.
 
@@ -533,7 +538,7 @@ yours. To define a portable bundle:
 - **Reference published code, not local paths.** Use `npm:pkg@1.2.3/dist/widget.js`, a CDN URL, or
   your own hosted URL instead of a file only you have. For `--with`, use a PyPI name
   (`--with numpy`) or a URL (`--with "my-pkg @ git+https://github.com/you/my-pkg@v1.0"`), never
-  `./my-pkg`, `-e ...` or `file://...`: `build.py` warns about these, since they aren't in the
+  `./my-pkg`, `-e ...` or `file://...`: `anymcpapp mcpb` warns about these, since they aren't in the
   bundle. A `package.module:Class` widget needs its package on PyPI or a git host, added with
   `--with`; otherwise reference the script as `script.py:Class` so it's copied in.
 - **Bundle what scripts read.** Add the modules and data files a `script.py:Class` uses with
@@ -781,7 +786,7 @@ const [response, buffers] = await experimental.invoke(
 // response.results[i]: { status, error?, retry? }; buffers[i]: the body as a DataView (empty unless 2xx)
 ```
 
-- Turn it on with `npx anymcpapp --proxy ...`, `scaffold.py <target> --proxy`, or
+- Turn it on with `npx anymcpapp --proxy ...`, `anymcpapp scaffold <target> --proxy`, or
   `commands: { [FETCH_COMMAND]: fetchProxy(options) }`.
 - Requests are GETs with no headers but `Range` (a server that ignores `Range` gets its body sliced).
   There are no cookies or credentials, and up to 3 redirects are followed.
@@ -803,7 +808,7 @@ const [response, buffers] = await experimental.invoke(
 
 The same flags mean the same thing wherever they apply:
 
-| Flag | `npx anymcpapp` (stdio, `--http`) | `mcpb/build.py node` | `uvx anymcpapp` (Python) | `mcpb/build.py python` | `serverless/scaffold.py` |
+| Flag | `npx anymcpapp` (stdio, `--http`) | `anymcpapp mcpb node` | `uvx anymcpapp` (Python) | `anymcpapp mcpb python` | `anymcpapp scaffold` |
 |---|---|---|---|---|---|
 | (none) | stateless | stateless | server-side state, polling | server-side state, polling | stateless |
 | `--local-state` | ✓ | ✓ | n/a (always server-side) | n/a | ✓ |

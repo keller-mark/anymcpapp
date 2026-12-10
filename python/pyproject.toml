@@ -16,6 +16,11 @@ dependencies = [
     "wsproto>=1.2",
 ]
 
+[project.optional-dependencies]
+# `anymcpapp scaffold` (serverless projects) and `anymcpapp mcpb` (Claude Desktop bundles).
+scaffold = ["jinja2>=3.1"]
+mcpb = ["jinja2>=3.1"]
+
 [project.scripts]
 anymcpapp = "anymcpapp.__main__:main"
 
@@ -25,6 +30,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "jinja2>=3.1",
     "pytest>=9.2.0",
 ]
 

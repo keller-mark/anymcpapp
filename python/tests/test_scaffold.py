@@ -1,17 +1,15 @@
-"""uv run --with jinja2 --with pytest pytest serverless"""
+"""anymcpapp scaffold (the serverless templates in templates/serverless/)."""
 
 import json
 import os
 import re
 import shutil
 import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent))
-import scaffold as sc  # noqa: E402
+from anymcpapp import _scaffold as sc
+from anymcpapp.__main__ import main as cli
 
 ESM = 'export default { render({ model, el }) { el.textContent = `${model.get("count")}`; } };\n'
 ENTRIES = {
@@ -281,3 +279,9 @@ def test_proxy_opt_in(target, state, specs, tmp_path):
 def test_cli_proxy_flag(specs, tmp_path):
     sc.main(["aws", *specs, "--proxy", "--out", str(tmp_path / "a")])
     assert "maxBytes: 3145728" in (tmp_path / "a/src/app.js").read_text()
+
+
+def test_main_cli_dispatches_scaffold(specs, tmp_path, capsys):
+    cli(["scaffold", "deno", *specs, "--out", str(tmp_path / "d")])
+    assert "npm run widgets" in capsys.readouterr().out
+    assert (tmp_path / "d/main.js").is_file()

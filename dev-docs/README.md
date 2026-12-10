@@ -6,11 +6,12 @@ Usage docs are in the [main README](../README.md).
 
 | path | what |
 |---|---|
-| `js/` | npm package `anymcpapp`: the view runtime (AnyModel over the MCP Apps bridge, AFM lifecycle, CSP-aware ESM loader), the stateless frontend-only MCP server (server-side state opt-in), and the `npx anymcpapp` CLI. `pnpm run build` also copies the runtime into the Python package. |
-| `python/` | PyPI package `anymcpapp`: the opt-in Python server (FastMCP) that hosts anywidget classes, and `anymcpapp export`. |
+| `js/` | npm package `anymcpapp`: the view runtime (AnyModel over the MCP Apps bridge, AFM lifecycle, CSP-aware ESM loader), the stateless frontend-only MCP server (server-side state opt-in), and the `npx anymcpapp` CLI. `pnpm run build` also copies the runtime and `templates/` into the Python package. A pnpm workspace with `js/packages/*`. |
+| `js/packages/scaffold/` | npm package `@anymcpapp/scaffold`: `anymcpapp scaffold`, deployable serverless projects rendered from `templates/serverless/` with nunjucks. `npx anymcpapp scaffold` imports it when installed and otherwise runs it with npx. |
+| `js/packages/mcpb/` | npm package `@anymcpapp/mcpb`: `anymcpapp mcpb`, double-clickable `.mcpb` bundles (Node or Python server) rendered from `templates/mcpb/`. Reuses scaffold's widget loading and rendering (bundled in at build time). |
+| `python/` | PyPI package `anymcpapp`: the opt-in Python server (FastMCP) that hosts anywidget classes, `anymcpapp export`, and Python ports of `anymcpapp scaffold` / `anymcpapp mcpb` (`_scaffold.py`, `_mcpb.py`; extras `scaffold` and `mcpb` add jinja2). |
+| `templates/` | the Jinja templates of `anymcpapp scaffold` (`serverless/`) and `anymcpapp mcpb` (`mcpb/`), the one copy both implementations render. They stick to the syntax Jinja2 and nunjucks share (no list `+`, no `is not`). Package builds copy them in (`js/packages/*/dist/templates/`, `python/src/anymcpapp/_templates/`); from a checkout they are read in place. |
 | `examples/` | example widgets, one directory each: `counter/` (used by the e2e tests), and `bar-chart/` and `todo-list/`, each published as `anymcpapp-example-<name>` on PyPI (`python/`) and npm (`exported/`) by `release.py`. See [`examples/README.md`](../examples/README.md). |
-| `mcpb/` | `build.py` (uv script) and the Jinja `templates/` it renders into double-clickable `.mcpb` bundles (Node or Python server). |
-| `serverless/` | `scaffold.py` (uv script) and the Jinja `templates/` it renders into deployable serverless projects. |
 | `e2e/` | end-to-end tests: `run.py` (npx, static-site and Python servers + runtime in Chromium/Firefox/WebKit under Claude's and the spec's CSP) and `serverless/run.sh` (every scaffold target in its platform's local runtime). |
 
 ## Development
@@ -19,10 +20,8 @@ Requires Node.js 24 or later (with pnpm) and [uv](https://docs.astral.sh/uv/). T
 below use whichever `node` is first on your `PATH`.
 
 ```sh
-(cd js && pnpm install && pnpm run build && pnpm run test && pnpm run typecheck)
-(cd python && uv run pytest)
-uv run -p 3.12 --with jinja2 --with pytest pytest serverless   # scaffold templates
-uv run -p 3.12 --with jinja2 --with pytest pytest mcpb   # build + run .mcpb bundles
+(cd js && pnpm install && pnpm run build:all && pnpm run test && pnpm run typecheck)   # test: packages/* too, incl. parity with Python (needs uv)
+(cd python && uv run pytest)   # incl. scaffold, and mcpb (builds + runs .mcpb bundles; needs the JS build)
 uv run -p 3.12 e2e/run.py   # needs the JS build
 e2e/serverless/run.sh   # scaffold + run every serverless target locally (incl. cloudflare-push, deno-push)
 node js/scripts/check-endpoint.mjs https://<deployment>/mcp       # smoke-test a real deployment
@@ -82,9 +81,16 @@ pnpm publish --access public               # prepublishOnly runs `pnpm run build
   `main`/`master`. Override with `--no-git-checks` only if you mean to.
 - Pre-releases: `pnpm publish --tag next` (with a version like `0.2.0-rc.1`), so that `latest`
   doesn't move.
-- Scaffolded serverless projects depend on `^<version>` from `js/package.json` by default
-  (`serverless/scaffold.py`). Publish to npm before anyone scaffolds with the new version.
-  Otherwise `npm install` fails in the project they generate.
+- Scaffolded serverless projects depend on `^<version>` of `anymcpapp` by default, the version of
+  `@anymcpapp/scaffold` (or of the Python package, for `uvx anymcpapp scaffold`). Publish to npm
+  before anyone scaffolds with the new version. Otherwise `npm install` fails in the project they
+  generate.
+- Keep the versions of `anymcpapp`, `@anymcpapp/scaffold`, `@anymcpapp/mcpb` and the Python
+  package in step: `npx anymcpapp scaffold|mcpb` runs `@anymcpapp/<tool>@<anymcpapp version>`,
+  Python bundles from `@anymcpapp/mcpb` depend on `anymcpapp==<its version>` from PyPI, and
+  node bundles from `uvx anymcpapp mcpb` (outside a checkout) install `anymcpapp@<its version>` from npm.
+- Publish the CLI packages after `anymcpapp`: `(cd js/packages/scaffold && pnpm publish --access public)`,
+  likewise `js/packages/mcpb` (pnpm turns `workspace:^` into `^<version>`).
 
 ### 3. PyPI (`python/`)
 

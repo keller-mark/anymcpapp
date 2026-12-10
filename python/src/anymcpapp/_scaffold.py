@@ -1,14 +1,13 @@
-# /// script
-# requires-python = ">=3.10"
-# dependencies = ["jinja2>=3.1"]
-# ///
-"""Generate a deployable serverless project that serves anymcpapp widgets.
+"""``anymcpapp scaffold``: generate a deployable serverless project that serves anymcpapp widgets.
 
-    uv run serverless/scaffold.py <target> <widget...> [--out DIR] [--name NAME] [--anymcpapp SPEC]
-        [--state] [--push] [--allow-shared-state] [--local-state] [--proxy] [--force]
+    uvx --from 'anymcpapp[scaffold]' anymcpapp scaffold <target> <widget...> [--out DIR] [--name NAME]
+        [--anymcpapp SPEC] [--state] [--push] [--allow-shared-state] [--local-state] [--proxy] [--force]
 
-Targets are the directories in ``templates/`` (cloudflare, aws, vercel, netlify, deno, gcp). Every
-``*.jinja`` file under ``templates/_common/`` and ``templates/<target>/`` is rendered to the same
+Ported to TypeScript as the npm package ``@anymcpapp/scaffold`` (``npx anymcpapp scaffold``): keep
+the two in sync (both render the same templates; js/packages/scaffold/test checks they agree).
+
+Targets are the directories in ``templates/serverless/`` (cloudflare, aws, vercel, netlify, deno,
+gcp). Every ``*.jinja`` file under ``_common/`` and ``<target>/`` there is rendered to the same
 relative path in the output directory, minus the ``.jinja`` suffix (target files win). Templates
 see ``name``, ``anymcpapp`` (the npm version spec), ``widgets`` (``name`` and ``summary``, the
 first line of the description), ``target``, ``state``, ``push``, ``allow_shared_state``, ``local_state`` and ``proxy`` (the opt-ins below),
@@ -52,11 +51,9 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urljoin, urlparse
 
-import jinja2
+from . import _templates
 
-HERE = Path(__file__).resolve().parent
-TEMPLATES = HERE / "templates"
-TARGETS = sorted(p.name for p in TEMPLATES.iterdir() if p.is_dir() and not p.name.startswith("_"))
+TARGETS = sorted(p.name for p in _templates.templates_dir("serverless").iterdir() if p.is_dir() and not p.name.startswith("_"))
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 ANY_OBJECT_SCHEMA = {"type": "object", "properties": {}, "additionalProperties": True}
 MANIFEST_KEYS = ("inputSchema", "initialState", "csp", "modelContext")
@@ -93,10 +90,9 @@ Note: server-side state is stored per user, and this endpoint has no authenticat
 
 
 def default_anymcpapp_spec() -> str:
-    try:
-        return "^" + json.loads((HERE.parent / "js" / "package.json").read_text())["version"]
-    except (OSError, KeyError, ValueError):
-        return "latest"
+    """The npm anymcpapp release matching this one (the two packages share version numbers)."""
+    v = _templates.version()
+    return "latest" if v == "0.0.0" else f"^{v}"
 
 
 def slug(s: str) -> str:
@@ -233,21 +229,10 @@ def widget_files(widgets: list[Widget]) -> dict[str, str]:
 
 
 def render(target: str, context: dict[str, Any]) -> dict[str, str]:
-    """Render ``templates/_common`` then ``templates/<target>``: output path -> content."""
+    """Render ``serverless/_common`` then ``serverless/<target>``: output path -> content."""
     if target not in TARGETS:
         raise ValueError(f"unknown target {target!r} (choose from {', '.join(TARGETS)})")
-    env = jinja2.Environment(
-        loader=jinja2.FileSystemLoader(TEMPLATES),
-        keep_trailing_newline=True,
-        undefined=jinja2.StrictUndefined,
-    )
-    env.filters["json"] = json.dumps
-    files: dict[str, str] = {}
-    for base in ("_common", target):
-        for path in sorted((TEMPLATES / base).rglob("*.jinja")):
-            out = path.relative_to(TEMPLATES / base).as_posix().removesuffix(".jinja")
-            files[out] = env.get_template(path.relative_to(TEMPLATES).as_posix()).render(context)
-    return files
+    return _templates.render("serverless", ["_common", target], context, "scaffold")
 
 
 def scaffold(target: str, specs: list[str], out: Path, name: str | None = None,
@@ -293,7 +278,7 @@ def scaffold(target: str, specs: list[str], out: Path, name: str | None = None,
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="scaffold.py", description="Generate a deployable serverless project for anymcpapp widgets.")
+    p = argparse.ArgumentParser(prog="anymcpapp scaffold", description="Generate a deployable serverless project for anymcpapp widgets.")
     p.add_argument("target", choices=TARGETS)
     p.add_argument("widgets", nargs="+", help="*.widget.json, a directory of them, a widgets.json index (path or URL), an AFM .js file or URL, or npm:pkg/file.js")
     p.add_argument("--out", help="output directory (default anymcpapp-<target>)")
@@ -328,6 +313,3 @@ def main(argv: list[str] | None = None) -> None:
         print(STATE_SCOPE_NOTE + "\n", file=sys.stderr)
     print(f"Wrote {out}\n\nNext:\n  cd {out}\n  npm install && npm run widgets\n\nThen see README.md there to deploy.")
 
-
-if __name__ == "__main__":
-    main()

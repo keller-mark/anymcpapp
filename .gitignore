@@ -10,3 +10,4 @@ python/dist/
 .DS_Store
 examples/dist/
 DESIGN.md
+python/src/anymcpapp/_templates/

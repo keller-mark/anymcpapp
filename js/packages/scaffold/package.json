@@ -1,0 +1,29 @@
+{
+  "name": "@anymcpapp/scaffold",
+  "version": "0.2.0",
+  "description": "Generate deployable serverless projects (Cloudflare, AWS, Vercel, Netlify, Deno, Google Cloud) that serve anywidget front-end modules as MCP Apps",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node ../../scripts/build-package.mjs serverless",
+    "prepublishOnly": "pnpm run build"
+  },
+  "dependencies": {
+    "nunjucks": "^3.2.4"
+  },
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "bin": {
+    "anymcpapp-scaffold": "dist/cli.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "dist"
+  ],
+  "devDependencies": {
+    "@types/nunjucks": "^3.2.6"
+  }
+}

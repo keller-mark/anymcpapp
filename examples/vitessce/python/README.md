@@ -52,7 +52,7 @@ gives Vitessce a store for each one, whose `get` / `getRange` call
 
 - **Python server:** answered by `Vitessce.anymcpapp_fetch` (an `@anywidget.experimental.command`).
 - **npx / serverless:** answered by the server's fetch proxy, which is opt-in: `npx anymcpapp --proxy`,
-  or `scaffold.py <target> --proxy`. Without it, the view says which stores it couldn't read.
+  or `anymcpapp scaffold <target> --proxy`. Without it, the view says which stores it couldn't read.
 
 Other file types (CSV, JSON, OME-TIFF, ...) and `*Url` options must be on the hosts above. The
 Python server rejects a config with other URLs, and the view shows a warning listing them.
