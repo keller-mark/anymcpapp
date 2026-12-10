@@ -1,0 +1,17 @@
+{
+  "name": "anymcpapp-example-counter",
+  "version": "0.1.0",
+  "description": "The frontend-only export of the anymcpapp-example-counter anywidget, for anymcpapp (MCP Apps)",
+  "files": [
+    "*.js",
+    "*.css",
+    "*.widget.json"
+  ],
+  "keywords": ["anywidget", "mcp", "mcp-apps", "anymcpapp"],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/keller-mark/anymcpapp.git",
+    "directory": "examples/published-counter/npm"
+  }
+}

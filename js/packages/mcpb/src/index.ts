@@ -55,7 +55,7 @@ export interface McpbOptions {
   proxy?: boolean;
   /** python: extra dependencies. */
   with?: string[];
-  /** python: extra files or directories to put next to bundled scripts. */
+  /** python: extra files or directories to bundle (importable by scripts and module:Class widgets). */
   include?: string[];
   /** python: the anymcpapp requirement the host installs (default anymcpapp==<this version>). */
   anymcpapp?: string;
@@ -310,8 +310,8 @@ options:
   --proxy               node: views can have the server fetch public https URLs their CSP blocks
                         (experimental.invoke("anymcpapp_fetch", ...))
   --with PKG            python: extra dependency (repeatable), e.g. numpy or your widget package
-  --include PATH        python: extra file or directory to put next to bundled scripts (modules they
-                        import)
+  --include PATH        python: extra file or directory to bundle, importable by scripts and
+                        module:Class widgets (e.g. your widget package's directory)
   --anymcpapp SPEC      python: the anymcpapp requirement the host installs (default
                         anymcpapp==${VERSION})
 `;

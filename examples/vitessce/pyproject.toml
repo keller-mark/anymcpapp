@@ -1,0 +1,16 @@
+[project]
+name = "vitessce-widget"
+version = "0.1.0"
+description = "Vitessce (spatial and single-cell data visualization) as an anywidget"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+keywords = ["anywidget", "vitessce", "single-cell", "spatial"]
+dependencies = [
+    "anywidget>=0.9",
+    "traitlets>=5",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.22,<0.13.0"]
+build-backend = "uv_build"

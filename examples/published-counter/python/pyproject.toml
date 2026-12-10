@@ -1,0 +1,23 @@
+[project]
+name = "anymcpapp-example-counter"
+version = "0.1.0"
+description = "A step counter anywidget with bounds, history and a reset command (an anymcpapp example)"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+keywords = ["anywidget", "counter"]
+dependencies = [
+    "anywidget>=0.9",
+    "traitlets>=5",
+]
+
+[project.urls]
+Repository = "https://github.com/keller-mark/anymcpapp"
+
+[build-system]
+requires = ["uv_build>=0.12.22,<0.13.0"]
+build-backend = "uv_build"
+
+# Used by examples/release.py: the widget class to export to ../npm and to bundle.
+[tool.anymcpapp-example]
+widget = "anymcpapp_example_counter:Counter"

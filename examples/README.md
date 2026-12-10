@@ -1,103 +1,72 @@
 # Examples
 
-| directory | widget | PyPI (`uvx`) | npm (`npx`) |
-|---|---|---|---|
-| [`counter/`](counter) | `Counter`, `Tripler`, `Clicker`: minimal widgets used by the e2e tests | (not published) | (not published) |
-| [`bar-chart/`](bar-chart) | a D3 bar chart (D3 imported from esm.sh) | `anymcpapp-example-bar-chart` | `anymcpapp-example-bar-chart` |
-| [`todo-list/`](todo-list) | a React todo list (React + htm imported from esm.sh, no build step) | `anymcpapp-example-todo-list` | `anymcpapp-example-todo-list` |
-| [`vitessce/`](vitessce) | [Vitessce](https://vitessce.io) from a JSON view config (imported from esm.sh; data on vitessce.io, S3, GCS or R2, declared with `_csp`; Zarr stores elsewhere through the server's fetch proxy / an `@command`) | `anymcpapp-example-vitessce` | `anymcpapp-example-vitessce` |
+Each example starts where you would: **a Python package containing an
+[anywidget](https://anywidget.dev), with no anymcpapp dependency**. Its README walks from there to
+an MCP App, running anymcpapp with `uvx` / `npx` and never adding it to the package.
 
-Each published example has the same layout:
+| directory | widget | what it shows |
+|---|---|---|
+| [`bar-chart/`](bar-chart) | a D3 bar chart (D3 imported from esm.sh) | the local workflow, step by step: try it, export it, scaffold a serverless project, build `.mcpb` bundles |
+| [`todo-list/`](todo-list) | a React todo list (React + htm imported from esm.sh, no build step) | the same, for a React widget |
+| [`vitessce/`](vitessce) | [Vitessce](https://vitessce.io) from a JSON view config | the same, for a widget that declares its data origins (`_csp`) and reads other Zarr stores through the server (`--proxy` / an `@command`) |
+| [`published-counter/`](published-counter) | a step counter with bounds, history and a reset command | publishing the widget to PyPI and its export to npm, then deploying and bundling it by package name |
+| [`counter/`](counter) | `Counter`, `Tripler`, `Clicker` | minimal widgets for the e2e tests and the snippets in [USAGE.md](../USAGE.md) |
+
+## The local workflow
+
+`bar-chart/`, `todo-list/` and `vitessce/` assume nothing is published. Each has this layout:
 
 ```
 <example>/
-  python/                   PyPI package anymcpapp-example-<example>
-    pyproject.toml          [project.scripts] runs the anymcpapp Python server with the widget;
-                            [tool.anymcpapp-example] widget = "module:Class" (read by release.py)
-    src/anymcpapp_example_<example>/
-      __init__.py           the anywidget class (+ main())
-      widget.js, widget.css its front-end module, loaded with _esm = Path(...)
-  exported/                 npm package anymcpapp-example-<example>
-    package.json, bin.mjs   bin runs `anymcpapp [command] [options] <this directory>`
-                            (serve, static, bundle, scaffold, mcpb; named after the package)
-    <tool>.js/.css/.widget.json   written by `anymcpapp export` (don't edit by hand)
+  pyproject.toml          the package: depends on anywidget and traitlets only
+  src/<module>/
+    __init__.py           the anywidget class
+    widget.js, widget.css its front end (_esm / _css)
 ```
 
-The Python class is the source of truth. `exported/` is its frontend-only export, so edit
-`widget.js` / `widget.css` / the traits and re-export.
-
-## Try them
+From the example's directory (for `bar-chart/`):
 
 ```sh
-uvx anymcpapp-example-bar-chart --stdio      # Python server (validators/observers run; in-place set_state)
-npx -y anymcpapp-example-bar-chart           # frontend-only server (stateless)
+# 1. Try it: anymcpapp's Python server, with the package installed from this directory
+uvx --with-editable . anymcpapp --port 3001 bar_chart_widget:BarChart
+
+# 2. Serverless: export the front end, then generate a project (cloudflare, aws, vercel, netlify, deno, gcp)
+uvx --with-editable . anymcpapp export bar_chart_widget:BarChart --out mcpapp
+npx -y anymcpapp scaffold cloudflare mcpapp --name bar-chart
+
+# 3. Claude Desktop: a .mcpb bundle of the frontend-only server or of the Python server
+npx -y anymcpapp mcpb node mcpapp --name bar-chart
+uvx anymcpapp mcpb python bar_chart_widget:BarChart --include src/bar_chart_widget --name bar-chart
 ```
 
-Deploy one to a serverless free tier, or package it for Claude Desktop, with the `scaffold` and
-`mcpb` commands of the anymcpapp CLIs (see each example's README):
+The bundles and the serverless project contain the widget's code, so they work on any machine.
+`mcpapp/`, `anymcpapp-<target>/` and `*.mcpb` are generated (and gitignored here).
+
+## The published workflow
+
+[`published-counter/`](published-counter) publishes the same kind of package twice under one name
+and version: the plain anywidget to PyPI (`python/`) and its `anymcpapp export` to npm (`npm/`).
+Anyone can then run, deploy or bundle it by name, e.g.
+`npx -y anymcpapp npm:anymcpapp-example-counter@0.1.0/counter.widget.json`.
+
+[`release.py`](release.py) (a uv script) does the publishing for this repository:
 
 ```sh
-npx -y anymcpapp-example-bar-chart scaffold cloudflare   # → anymcpapp-cloudflare/ (or aws, vercel, netlify, deno, gcp)
-npx -y anymcpapp-example-bar-chart mcpb node             # → anymcpapp-example-bar-chart.mcpb (frontend-only server)
-uvx anymcpapp mcpb python anymcpapp_example_bar_chart:BarChart --with anymcpapp-example-bar-chart \
-  --name anymcpapp-example-bar-chart                     # → the same, with the Python server
+uv run examples/release.py list                                   # published examples, names, versions
+uv run examples/release.py version 0.2.0 published-counter        # set the version in pyproject.toml and package.json
+uv run examples/release.py export                                 # regenerate npm/ from the Python class
+uv run examples/release.py build                                  # export + wheel/sdist + npm tarball -> examples/dist/
+uv run examples/release.py publish --dry-run                      # build, then `npm publish --dry-run` + `uv publish --dry-run`
+uv run examples/release.py publish                                # for real
+uv run examples/release.py mcpb [--local]                         # node + python .mcpb bundles -> examples/dist/
 ```
 
-From this checkout, without publishing:
+`build` refuses to run if the two packages' names or versions differ. `publish` uses your usual
+credentials: `npm login` (or a token in `.npmrc`) and `UV_PUBLISH_TOKEN` (or trusted publishing).
+Both registries reject re-publishing a version, so bump it first. `mcpb` builds bundles that
+refer to the published packages, and `--local` builds them from this checkout instead.
 
-```sh
-uv run --with-editable python --with-editable examples/bar-chart/python anymcpapp-example-bar-chart --stdio
-node js/dist/cli.js examples/bar-chart/exported    # after building js/ (pnpm run build:all)
-node js/dist/cli.js scaffold cloudflare examples/bar-chart/exported --out /tmp/bar-chart-cloudflare
-```
-
-## Release
-
-`release.py` (a uv script) does every step for one or more examples (default: all):
-
-```sh
-uv run examples/release.py list                      # examples, package names, versions
-uv run examples/release.py version 0.2.0 bar-chart   # set the version in pyproject.toml and package.json
-uv run examples/release.py export                    # regenerate exported/ from the Python classes
-uv run examples/release.py build                     # export + wheel/sdist + npm tarball -> examples/dist/
-uv run examples/release.py publish --dry-run         # build, then `npm publish --dry-run` + `uv publish --dry-run`
-uv run examples/release.py publish                   # for real
-```
-
-The npm and PyPI packages always share a name and version (`build` refuses otherwise). `publish`
-uses your usual credentials: `npm login` (or a token in `.npmrc`) and `UV_PUBLISH_TOKEN` (or
-trusted publishing). Both registries reject re-publishing a version, so bump it first.
-
-To add an example: copy `bar-chart/` to `<name>/`, rename the module and class, set `name` and
-`[tool.anymcpapp-example] widget` in `python/pyproject.toml`, update `exported/package.json`
-(`name`, `bin`, `repository.directory`), delete the old
-exported files, and run `uv run examples/release.py export <name>`.
-
-## Portable `.mcpb` bundles from the published packages
-
-Once an example is published, `mcpb` builds two Claude Desktop bundles that refer to it only by
-its published name, so they install on any machine (see
-[Portable `.mcpb` bundles](../USAGE.md#portable-mcpb-bundles)):
-
-```sh
-(cd js && pnpm install && pnpm run build)   # anymcpapp mcpb (from this checkout) bundles js/dist
-uv run examples/release.py mcpb bar-chart
-# -> examples/dist/anymcpapp-example-bar-chart-node.mcpb    (frontend-only server, bundled)
-# -> examples/dist/anymcpapp-example-bar-chart-python.mcpb  (Python server, installed by uv)
-```
-
-These run the equivalent of:
-
-```sh
-npx anymcpapp mcpb node npm:anymcpapp-example-bar-chart@0.1.0/bar_chart.widget.json
-uvx anymcpapp mcpb python anymcpapp_example_bar_chart:BarChart --with anymcpapp-example-bar-chart==0.1.0
-```
-
-- **node**: the manifest, ESM and CSS are fetched from jsDelivr when a widget is shown, and D3 /
-  React from esm.sh. The bundle contains only the server.
-- **python**: the bundle contains anymcpapp and a `pyproject.toml` that depends on the pinned
-  PyPI package. Claude Desktop installs it with uv on first launch.
-
-`--local` builds from this checkout instead, before anything is published: the node bundle
-inlines the exported files (portable), and the python bundle depends on the local
-`examples/<example>/python` path (works only on this machine; `anymcpapp mcpb` warns about it).
+Under an earlier layout, the bar chart was published as `anymcpapp-example-bar-chart` 0.1.0 (PyPI
+and npm) and the todo list as `anymcpapp-example-todo-list` 0.1.0 (PyPI). Those releases stay
+up (USAGE.md uses `npm:anymcpapp-example-bar-chart@0.1.0/...` as a hosted-ESM example), but they
+are no longer updated.
