@@ -95,7 +95,7 @@ runs:
 uvx anymcpapp mcpb python bar_chart_widget:BarChart --include src/bar_chart_widget --name bar-chart
 ```
 
-Bundling a package with `--include` needs an anymcpapp release newer than 0.3.0. If your
+Bundling a package with `--include` needs an anymcpapp release 0.4.0 or newer. If your
 package has dependencies besides anywidget and traitlets, add them with `--with PKG`.
 
 ## Next: publishing

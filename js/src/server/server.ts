@@ -61,7 +61,7 @@ import {
 } from "./widget.ts";
 
 export const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 
 export interface AnyMcpAppOptions {
   /** The bundled view runtime (dist/anymcpapp.js; `import runtime from "anymcpapp/runtime-source"`). */

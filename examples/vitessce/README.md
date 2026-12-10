@@ -58,7 +58,7 @@ cd anymcpapp-cloudflare && npm install && npm run widgets             # then see
 
 **3. Or package it for Claude Desktop** as a `.mcpb`. Use the frontend-only server (with the
 fetch proxy) or the Python server (the package's source is bundled with `--include`, which needs
-an anymcpapp release newer than 0.3.0):
+an anymcpapp release 0.4.0 or newer):
 
 ```sh
 npx -y anymcpapp mcpb node mcpapp --name vitessce --proxy                               # -> vitessce.mcpb
