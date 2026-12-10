@@ -105,7 +105,7 @@ npx -y ./anymcpapp-*.tgz --help            # smoke-test the CLI from the tarball
 
 npm login                                  # once per machine (needs 2FA / an automation token in CI)
 pnpm publish --access public               # anymcpapp first; prepublishOnly runs `pnpm run build` again
-pnpm -r publish --access public            # then @anymcpapp/scaffold and @anymcpapp/mcpb (each prepublishOnly builds it)
+pnpm -r --filter "./packages/*" publish --access public   # then @anymcpapp/scaffold and @anymcpapp/mcpb (each prepublishOnly builds it)
 ```
 
 - `files: ["dist"]` in each `package.json` controls what ships. For `anymcpapp`, the `bin`
@@ -113,8 +113,11 @@ pnpm -r publish --access public            # then @anymcpapp/scaffold and @anymc
   `./runtime.js`) all point into `dist/`. For the CLI packages, the bin is
   `dist/cli.js` (`anymcpapp-scaffold`, `anymcpapp-mcpb`), `.` is `dist/index.js`, and the
   templates are `dist/templates/`.
-- `pnpm -r publish` (run from `js/`) publishes the workspace packages but not the root, and skips
-  versions that are already on npm. pnpm rewrites `workspace:` ranges when it packs:
+- `pnpm -r publish` (run from `js/`) includes the workspace root (`anymcpapp`), hence the
+  `--filter "./packages/*"`: without it, the root is published again, or published out of order
+  (the root's devDependencies on the CLI packages make the workspace graph cyclic, so pnpm's
+  topological order can't be relied on). It skips versions that are already on npm, so a dry run
+  (`--dry-run --no-git-checks`) lists only what is new. pnpm rewrites `workspace:` ranges when it packs:
   `@anymcpapp/mcpb`'s `"anymcpapp": "workspace:^"` becomes `^<version>`, and the root's
   `workspace:*` devDependencies become plain versions, which consumers never install.
 - The `@anymcpapp` scope must exist on npm and your account must be able to publish to it.
@@ -122,7 +125,7 @@ pnpm -r publish --access public            # then @anymcpapp/scaffold and @anymc
   first publish.
 - `pnpm publish` refuses to run with uncommitted changes, or from a branch other than
   `main`/`master`. Override with `--no-git-checks` only if you mean to.
-- Pre-releases: `pnpm publish --tag next` and `pnpm -r publish --tag next` (with a version like
+- Pre-releases: `pnpm publish --tag next` and `pnpm -r --filter "./packages/*" publish --tag next` (with a version like
   `0.2.0-rc.1`), so that `latest` doesn't move. The npx fallback asks for the exact version, so
   it finds pre-releases too.
 
