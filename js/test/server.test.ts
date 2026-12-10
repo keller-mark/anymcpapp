@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client, InMemoryTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { RESULT_KEY } from "../src/protocol.ts";
+import { LOCAL_PATCH_KEY, RESULT_KEY } from "../src/protocol.ts";
 import { loadManifest, loadWidgetSpec, serveHttp } from "../src/server/node.ts";
 import { createAnyMcpApp, SHARED_SCOPE, type AnyMcpAppOptions } from "../src/server/server.ts";
 import { keyValueStore, memoryStore } from "../src/server/state.ts";
@@ -134,10 +134,34 @@ describe("frontend-only server", () => {
     const { client } = await connectWith([counter], { localState: true });
     const res: any = await client.callTool({ name: "counter", arguments: { count: 2 } });
     expect(res.structuredContent[RESULT_KEY]).toMatchObject({ backend: false, local_state: true });
-    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["counter"]);
+    expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual(["anymcpapp_set_state", "counter"]);
     const { client: plain } = await connectWith([counter], {});
     expect(((await plain.callTool({ name: "counter", arguments: {} })) as any).structuredContent[RESULT_KEY].local_state).toBeUndefined();
     expect(() => createAnyMcpApp([counter], { runtimeJs: "", localState: true, state: memoryStore() })).toThrow(/mutually exclusive/);
+  });
+
+  it("local state: anymcpapp_set_state validates the patch and hands it to a view of its own", async () => {
+    const { client } = await connectWith([counter], { localState: true });
+    const shown: any = await client.callTool({ name: "counter", arguments: { count: 2 } });
+    const instance = shown.structuredContent[RESULT_KEY].instance;
+    expect(shown.content[0].text).toContain("anymcpapp_set_state");
+    const tool = (await client.listTools()).tools.find((t) => t.name === "anymcpapp_set_state")!;
+    const uri = (tool._meta as any).ui.resourceUri;
+    const html: any = await client.readResource({ uri });
+    expect(html.contents[0].text).toContain("<script type=\"module\">");
+
+    const res: any = await client.callTool({ name: "anymcpapp_set_state", arguments: { widget: "counter", instance, state: { count: 7 } } });
+    expect(res.isError).toBeFalsy();
+    const patch = res.structuredContent[LOCAL_PATCH_KEY];
+    expect(patch).toMatchObject({ widget: "counter", instance, state: { count: 7 } });
+    expect(patch.patch_id).toMatch(/^[0-9a-f]{32}$/);
+    const again: any = await client.callTool({ name: "anymcpapp_set_state", arguments: { widget: "counter", instance, state: { count: 7 } } });
+    expect(again.structuredContent[LOCAL_PATCH_KEY].patch_id).not.toBe(patch.patch_id);
+
+    const bad = async (args: Record<string, unknown>) => ((await client.callTool({ name: "anymcpapp_set_state", arguments: args })) as any);
+    expect((await bad({ widget: "counter", instance, state: { count: "x" } })).isError).toBe(true);
+    expect((await bad({ widget: "counter", instance, state: {} })).isError).toBe(true);
+    expect((await bad({ widget: "counter", instance: "nope", state: { count: 1 } })).isError).toBe(true);
   });
 
   it("rejects invalid definitions", () => {

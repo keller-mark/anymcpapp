@@ -9,7 +9,9 @@ Local state is on (`--local-state`): each view keeps its widget's state in the u
 (`localStorage`, under the widget's instance id) and reads it back when the host shows the same
 widget again, e.g. after the chat page is reloaded. Nothing is stored on the server. Whether a
 reload keeps the state depends on the host (its sandbox origin's storage); where storage is
-unavailable, widgets simply start from their original state.
+unavailable, widgets simply start from their original state. The model changes a displayed widget
+with `anymcpapp_set_state`, whose result hands the change to the widget's view through the same
+browser storage.
 
 {% endif -%}
 The server is stateless: widget state lives in the view, so there is nothing to maintain. To change

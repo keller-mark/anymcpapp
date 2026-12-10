@@ -301,6 +301,15 @@ authentication is needed), but each view saves its widget's state in the user's 
 tool's result after the chat page is reloaded, the view starts from the saved state and tells the
 model about it in its context. Snapshots unused for 30 days are deleted.
 
+The model changes an already-displayed widget with `anymcpapp_set_state`, passing the widget
+name, the instance id from the widget tool's result, and only the keys to change. The server
+validates the patch against the widget's schema but stores nothing: the tool's result renders a
+one-line view of its own that writes the patch into `localStorage`. The widget's view, if it is
+displayed in the same sandbox origin, gets a `storage` event and applies the patch at once (and
+reports the new state to the model through its context); otherwise the instance starts from the
+patched state the next time it is shown. A replayed `anymcpapp_set_state` result (after a page
+reload) is not applied again, so it never undoes the user's later changes.
+
 ```sh
 npx anymcpapp --http --local-state examples/counter/exported/clicker.widget.json
 npx anymcpapp scaffold cloudflare examples/counter/exported/clicker.widget.json --local-state
@@ -308,11 +317,12 @@ npx anymcpapp scaffold cloudflare examples/counter/exported/clicker.widget.json 
 
 Limits: whether the state survives a reload depends on the host, because `localStorage` belongs
 to the view's sandbox origin, which the MCP Apps spec leaves to the host ("typically
-per-conversation"). Where storage is unavailable, widgets start from their original state. The
-model can't read or change the stored copy itself (there is no `anymcpapp_get_state` /
-`_set_state`); it sees the state through the view's model context and changes it through the
-view's app tools or a new widget tool call. Other views served from the same sandbox origin can
-read the same `localStorage`.
+per-conversation"). Where storage is unavailable, widgets start from their original state, and
+`anymcpapp_set_state` can't reach them. Live updates from `anymcpapp_set_state` need the host to
+give its result's view the same sandbox origin as the widget's view (each host decides); where it
+doesn't, the change applies only when the widget is shown again in that origin. There is no
+`anymcpapp_get_state`: the model sees the state through the views' model context. Other views
+served from the same sandbox origin can read and write the same `localStorage`.
 
 **Who can reach stored state.** Every record is scoped to the caller that displayed the widget.
 A caller in another scope gets "unknown widget instance", even with the id, and its `restore`

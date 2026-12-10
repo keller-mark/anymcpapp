@@ -19,7 +19,8 @@ const cwd = opts[0] === "--cwd" ? opts[1] : process.cwd();
 const client = new Client({ name: "anymcpapp-check", version: "0" });
 await client.connect(new StdioClientTransport({ command, args, cwd, stderr: "inherit" }));
 const { tools } = await client.listTools();
-const widgets = tools.filter((t) => t._meta?.ui?.resourceUri);
+// `anymcpapp_set_state` has a view of its own with --local-state (it delivers the change in the browser).
+const widgets = tools.filter((t) => t._meta?.ui?.resourceUri && t.name !== "anymcpapp_set_state");
 if (!widgets.length) throw new Error(`no widget tools (tools: ${tools.map((t) => t.name).join(", ")})`);
 const report = [];
 for (const tool of widgets) {
@@ -29,7 +30,10 @@ for (const tool of widgets) {
   const html = (await client.readResource({ uri: tool._meta.ui.resourceUri })).contents[0]?.text ?? "";
   if (!html.includes("anymcpapp-root") || html.length < 100_000) throw new Error(`${tool.name}: resource lacks the view runtime`);
   const flags = [`backend=${payload.backend !== false}`];
-  if (payload.local_state) flags.push("local_state");
+  if (payload.local_state) {
+    flags.push("local_state");
+    await checkLocalSetState(tool.name, payload);
+  }
   if (payload.sync_interval_ms !== undefined) flags.push(`sync=${payload.sync_interval_ms}`);
   if (payload.commands?.length) flags.push(`commands=${payload.commands.join("+")}`);
   if (payload.push_url) {
@@ -39,6 +43,15 @@ for (const tool of widgets) {
     flags.push("push");
   }
   report.push(`${tool.name}(${flags.join(", ")}, state=${JSON.stringify(payload.state)})`);
+}
+
+/** With local state, `anymcpapp_set_state` returns the patch for its own view to hand to the widget's. */
+async function checkLocalSetState(name, payload) {
+  const [key, value] = Object.entries(payload.state)[0] ?? [];
+  if (key === undefined) return;
+  const res = await client.callTool({ name: "anymcpapp_set_state", arguments: { widget: name, instance: payload.instance, state: { [key]: value } } });
+  const patch = res.structuredContent?.anymcpapp_local_patch;
+  if (res.isError || patch?.instance !== payload.instance) throw new Error(`${name}: local set_state failed: ${JSON.stringify(res).slice(0, 300)}`);
 }
 
 /** Open the view's push socket: "ping" gets "pong", and a change by the model rings it with "sync". */

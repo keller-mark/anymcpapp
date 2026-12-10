@@ -6,17 +6,20 @@
  *   app-provided tools <widget>_get/set_state  -> let the LLM read and change the live widget
  *   backend changes made by the model          -> periodic `sync` round trips, or a `sync` when the
  *                                                 server rings the view's push WebSocket
+ *   local-state patches from the model         -> `anymcpapp_set_state` result view writes them to
+ *                                                 localStorage; the target view applies them
  *   host theme / style variables               -> document
  */
 import { applyDocumentTheme, applyHostFonts, applyHostStyleVariables } from "@modelcontextprotocol/ext-apps";
 import { base64ToDataView, bytesToBase64, removeBuffers, putBuffers } from "./buffers.ts";
 import { loadCss, loadModule, type LoadMethod } from "./loader.ts";
-import { loadLocalState, pruneLocalState, saveLocalState } from "./local.ts";
+import { loadLocalState, pruneLocalState, saveLocalState, sendLocalPatch, watchLocalPatches } from "./local.ts";
 import { McpModel, type ModelTransport } from "./model.ts";
 import { appToolDescriptions, appToolNames, validatePatch } from "./describe.ts";
 import {
   COMM_TOOL,
   INVOKE_TOOL,
+  LOCAL_PATCH_KEY,
   PROTOCOL_VERSION,
   RESULT_KEY,
   type CommData,
@@ -24,6 +27,7 @@ import {
   type CommToolResult,
   type InvokeToolArgs,
   type InvokeToolResult,
+  type LocalPatchPayload,
   type WidgetPayload,
 } from "./protocol.ts";
 import { MountedWidget, resolveWidget, type ServerCommands } from "./widget.ts";
@@ -116,6 +120,7 @@ export class AnyMcpAppRuntime {
   #socket: WebSocket | null = null;
   #reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   #pingTimer: ReturnType<typeof setInterval> | null = null;
+  #unwatchLocal: (() => void) | null = null;
 
   constructor(options: RuntimeOptions) {
     this.#opts = { modelContextDebounceMs: 750, modelContextMaxChars: 8000, loadModule, hydrateTimeoutMs: 3000, ...options };
@@ -149,6 +154,8 @@ export class AnyMcpAppRuntime {
 
   async handleToolResult(result: any): Promise<void> {
     if (result?.isError) return this.#fail(`tool error: ${textOf(result) || "unknown error"}`);
+    const patch = result?.structuredContent?.[LOCAL_PATCH_KEY] as LocalPatchPayload | undefined;
+    if (patch) return this.#deliverLocalPatch(patch);
     const payload = result?.structuredContent?.[RESULT_KEY] as WidgetPayload | undefined;
     if (!payload) return this.#fail("tool result has no anymcpapp payload");
     if (payload.version !== PROTOCOL_VERSION) {
@@ -195,6 +202,15 @@ export class AnyMcpAppRuntime {
         },
         onError: (e) => console.error("[anymcpapp] backend round trip failed", e),
       });
+      if (local) {
+        // The model's `anymcpapp_set_state` patches, delivered by that tool's own view.
+        this.#unwatchLocal = watchLocalPatches(payload.widget, payload.instance, (patch) => {
+          if (!model.applyRemote(patch)) return;
+          const s = model.snapshot();
+          saveLocalState(payload.widget, payload.instance, s);
+          this.#scheduleModelContext(s);
+        });
+      }
 
       // Hosts replay the widget tool's original result when the chat is reloaded, so
       // `payload.state` may be stale: fetch the stored state (in parallel with loading the
@@ -224,6 +240,29 @@ export class AnyMcpAppRuntime {
     } catch (e) {
       this.#fail(e instanceof AggregateError ? `${e.message}: ${e.errors.map(String).join("; ")}` : String(e));
     }
+  }
+
+  /**
+   * The view of a local-state `anymcpapp_set_state` result: hand the patch to the target
+   * instance through localStorage (see local.ts) and show a one-line status instead of a widget.
+   */
+  async #deliverLocalPatch(patch: LocalPatchPayload): Promise<void> {
+    this.#stopSync();
+    await this.#mounted?.destroy();
+    this.#mounted = null;
+    this.#payload = null;
+    const outcome = sendLocalPatch(patch.widget, patch.instance, patch.patch_id, patch.state ?? {});
+    const keys = Object.keys(patch.state ?? {}).join(", ");
+    const status = document.createElement("div");
+    status.className = "anymcpapp-patch";
+    status.dataset.outcome = outcome;
+    status.textContent =
+      outcome === "unavailable"
+        ? `Could not change the ${patch.widget} widget: this browser view has no local storage.`
+        : `Changed ${keys || "nothing"} in the ${patch.widget} widget.`;
+    this.#opts.root.replaceChildren(status);
+    Object.assign(this.state, { status: "ready", widget: patch.widget, instance: patch.instance, model: undefined, error: undefined });
+    if (outcome === "unavailable") this.state.error = "local storage unavailable";
   }
 
   /** Full sync before mounting, waiting at most `hydrateTimeoutMs`. Never rejects (sync reports its own errors). */
@@ -418,6 +457,8 @@ export class AnyMcpAppRuntime {
   }
 
   #stopSync(): void {
+    this.#unwatchLocal?.();
+    this.#unwatchLocal = null;
     this.#stopPolling();
     if (this.#reconnectTimer) clearTimeout(this.#reconnectTimer);
     this.#reconnectTimer = null;

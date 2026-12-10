@@ -36,6 +36,11 @@ describe("describe", () => {
     expect(store).toContain("`anymcpapp_set_state`");
     expect(store).toContain("The displayed widget updates within a few seconds.");
     expect(store).not.toContain("Python");
+    const local = toolDescriptionSuffix({ widget: "counter", schema, backend: false, modelContext: true, localState: true });
+    expect(local).toContain('call `anymcpapp_set_state` with `widget` "counter"');
+    expect(local).not.toContain("call `counter` again");
+    expect(local).not.toContain("anymcpapp_get_state");
+    expect(resultText("counter", "i1", "{}", false, true)).toContain('`anymcpapp_set_state`, passing widget "counter", instance "i1"');
     expect(toolDescriptionSuffix({ widget: "w", backend: false, modelContext: true })).toContain("any JSON object");
     expect(resultText("counter", "i1", '{"count":1}', false)).toBe(
       'Displayed the "counter" widget to the user (instance "i1"). Current state: {"count":1}. ' +
