@@ -65,3 +65,13 @@ the motivation and approach behind Jupyter Widget ecosystem compatibility:
   year = {2024},
 }
 ```
+
+## Related work
+
+- https://github.com/peter-gy/anywidget-mcp
+  - How anymcpapp differs:
+    - Anymcpapp provides NodeJS-based server-side functionality that can be deployed to serverless platforms, with a CLI to generate IaC templates for multiple serverless platforms
+    - Anymcpapp enables extracting a JS/CSS bundle from a widget originally defined via Python
+    - Anymcpapp provides a CLI to bundle widgets as `.mcpb` files for usage in desktop applications
+    - Anymcpapp provides browser-local state management via localStorage (see `--local-state` flag)
+    - Anymcpapp provides helpers for proxying `fetch` calls from the widget to the MCP server running the widget (see `--proxy` flag)
